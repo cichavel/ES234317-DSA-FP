@@ -10,8 +10,10 @@
 package maze;
 
 import java.util.List;
+import java.util.ArrayList;
 
 public final class Maze {
+    private static final int[][] DIRECTIONS = {{-1, 0}, {1, 0}, {0, -1}, {0, 1} };
     private final List<String> rows;
     private final Cell start;
     private final Cell exit;
@@ -57,7 +59,18 @@ public final class Maze {
 
     /** Legal destinations one move from an open cell. */
     public List<Cell> neighbours(Cell p) {
-        // TODO A: choose a fixed direction order, filter via open(), and document it.
-        return List.of();
+    List<Cell> result = new ArrayList<>(4);
+    if (!open(p)) {
+        return result;
+    }
+    for (int[] d : DIRECTIONS) {
+        Cell next = p.offset(d[0], d[1]);
+        if (open(next)) {
+            result.add(next);
+        }
+    }
+    return result;
     }
 }
+
+
