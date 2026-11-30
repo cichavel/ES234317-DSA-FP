@@ -28,6 +28,23 @@ public final class Checks {
         require(m.neighbours(m.start()).equals(List.of(new Cell(1, 0))), "A: neighbours");
         require(!g.move(0, 1) && g.moves() == 0, "B: wall leaves state unchanged");
         require(g.move(1, 0) && g.moves() == 1, "B: legal move");
+                // ===== Tes minggu 1 (najwalina) =====
+        require(m.neighbours(new Cell(0, 1)).isEmpty(), "A: tembok tidak punya tetangga");
+        require(m.neighbours(new Cell(5, 5)).isEmpty(), "A: di luar peta tidak punya tetangga");
+        require(m.neighbours(new Cell(1, 1)).equals(List.of(new Cell(1, 0), new Cell(1, 2))), "A: lorong");
+        require(m.neighbours(new Cell(1, 0)).contains(new Cell(0, 0)), "A: jalan dua arah");
+        Maze j = new Maze("S.E", "...", "...");
+        require(j.neighbours(new Cell(1, 1)).size() == 4, "A: persimpangan punya 4 tetangga");
+        Maze se = new Maze("SE");
+        GameState s = new GameState(se, new BfsFinder());
+        require(!s.move(0, -1) && s.moves() == 0, "B: ke kiri dari start ditolak");
+        require(!s.move(1, 1) && s.moves() == 0, "B: diagonal ditolak");
+        require(s.move(0, 1) && s.won() && s.moves() == 1, "B: ke kanan langsung menang");
+        require(!s.move(0, -1) && s.moves() == 1, "B: setelah menang tidak bisa jalan");
+        s.reset();
+        require(s.player().equals(se.start()) && s.moves() == 0, "B: restart kembali ke awal");
+        System.out.println("Tes minggu 1 (A dan B) lolos.");
+
         g.reset();
         List<Cell> route = g.route();
         require(route.size() == 5 && route.get(0).equals(m.start())
