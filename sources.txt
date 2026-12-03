@@ -5,3 +5,8 @@ src/maze/Maze.java
 src/maze/MazeApp.java
 src/maze/PathFinder.java
 test/maze/Checks.java
+src/maze/OdysseyArt.java
+src/maze/SoundBoard.java
+src/maze/BoardView.java
+src/maze/TitleScreen.java
+src/maze/VictoryOverlay.java
