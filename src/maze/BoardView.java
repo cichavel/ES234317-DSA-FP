@@ -23,17 +23,22 @@ import javax.swing.Timer;
 /**
  * Paints the maze as one continuous sea. It only reads Maze and GameState: walls, start, exit,
  * position and moves always come from the model. The only state kept here is cosmetic: the
- * ship's heading and short-lived effects (splash, collision, victory) driven by a Swing Timer
+ * ship's heading, where the ship is drawn while it glides into the cell the model already moved
+ * it to, and short-lived effects (glide, splash, collision, victory) driven by a Swing Timer
  * that stops as soon as no effect is running.
  */
 final class BoardView extends JComponent {
     static final int TILE = 84;
     private static final int PAD = 14;
+    /** Ship motion: a glide into an open cell and a bump against a blocked edge take about as long. */
+    private static final int GLIDE_MS = 150;
+    private static final int BUMP_MS = 170;
+    private static final float BUMP_PX = 9f;
     private static final int SPLASH_MS = 450;
-    private static final int COLLISION_MS = 380;
+    private static final int COLLISION_MS = 320;   // impact burst; the ship's bump is the first BUMP_MS
     static final int VICTORY_MS = 1100;
 
-    private enum Kind { SPLASH, COLLISION, VICTORY }
+    private enum Kind { GLIDE, SPLASH, COLLISION, VICTORY }
 
     /** One running effect. Effects never touch the model. */
     private record Fx(Kind kind, Cell at, int dr, int dc, long start, int duration) {
@@ -46,12 +51,16 @@ final class BoardView extends JComponent {
     private final Timer animation;
     private Timer victoryDelay;
     private String heading = "ship_right.png";
+    // Drawn ship position in cell units while gliding; the model's position is already final.
+    private float fromRow, fromCol, toRow, toCol;
+    private long glideStart;
 
     BoardView(GameState game, Supplier<Cell> hint) {
         this.game = game;
         this.hint = hint;
         Maze maze = game.maze();
         setPreferredSize(new Dimension(maze.width() * TILE + 2 * PAD, maze.height() * TILE + 2 * PAD));
+        settle(game.player());
         animation = new Timer(16, e -> {
             long now = System.currentTimeMillis();
             effects.removeIf(f -> now - f.start() > f.duration());
@@ -60,10 +69,34 @@ final class BoardView extends JComponent {
         });
     }
 
-    /** Successful move: turn the ship and splash at the cell it just entered. */
+    /**
+     * Successful move: turn the ship, glide it from where it is drawn now into the new cell, and
+     * splash there. A move during a glide starts from the drawn spot, so the ship never jumps.
+     */
     void sailed(int dr, int dc) {
         heading = dr < 0 ? "ship_up.png" : dr > 0 ? "ship_down.png" : dc < 0 ? "ship_left.png" : "ship_right.png";
-        start(new Fx(Kind.SPLASH, game.player(), dr, dc, System.currentTimeMillis(), SPLASH_MS));
+        long now = System.currentTimeMillis();
+        float[] here = drawnCell(now);
+        fromRow = here[0];
+        fromCol = here[1];
+        toRow = game.player().row();
+        toCol = game.player().col();
+        glideStart = now;
+        start(new Fx(Kind.GLIDE, game.player(), dr, dc, now, GLIDE_MS));
+        start(new Fx(Kind.SPLASH, game.player(), dr, dc, now, SPLASH_MS));
+    }
+
+    private void settle(Cell p) {
+        fromRow = toRow = p.row();
+        fromCol = toCol = p.col();
+        glideStart = 0;
+    }
+
+    /** Where the ship is drawn, in cell units: eased from the glide start to the model's cell. */
+    private float[] drawnCell(long now) {
+        float t = Math.min(1f, (now - glideStart) / (float) GLIDE_MS);
+        float e = 1f - (1f - t) * (1f - t) * (1f - t);   // ease-out: quick start, soft landing
+        return new float[] {fromRow + (toRow - fromRow) * e, fromCol + (toCol - fromCol) * e};
     }
 
     /** Rejected move: impact at the edge the ship tried to cross, plus a short recoil. */
@@ -83,6 +116,7 @@ final class BoardView extends JComponent {
 
     void restarted() {
         heading = "ship_right.png";
+        settle(game.player());
         effects.clear();
         animation.stop();
         if (victoryDelay != null) victoryDelay.stop();
@@ -123,6 +157,7 @@ final class BoardView extends JComponent {
                 case SPLASH -> paintDroplets(g, f, x0, y0, now);
                 case COLLISION -> paintImpact(g, f, x0, y0, now);
                 case VICTORY -> paintSparkles(g, f, x0, y0, now);
+                default -> { }   // GLIDE only moves the ship (paintShip)
             }
         }
         g.dispose();
@@ -137,27 +172,50 @@ final class BoardView extends JComponent {
             g.setPaint(new GradientPaint(x0, y0, OdysseyArt.TEAL, x0, y0 + bh, OdysseyArt.NAVY));
             g.fillRect(x0, y0, bw, bh);
         }
-        g.setColor(OdysseyArt.alpha(OdysseyArt.IVORY, 22));   // faint lanes, only to help counting squares
-        g.setStroke(new BasicStroke(1f));
-        for (int c = 1; c < game.maze().width(); c++) g.drawLine(x0 + c * TILE, y0, x0 + c * TILE, y0 + bh);
-        for (int r = 1; r < game.maze().height(); r++) g.drawLine(x0, y0 + r * TILE, x0 + bw, y0 + r * TILE);
+        // Soft vignette for depth, then tiny marks where four squares meet: enough to count
+        // squares without drawing a table over the sea. The grid itself (Maze) is unchanged.
+        g.setPaint(new RadialGradientPaint(new Point2D.Float(x0 + bw / 2f, y0 + bh / 2f), Math.max(bw, bh) * 0.75f,
+                new float[] {0.55f, 1f}, new Color[] {OdysseyArt.alpha(OdysseyArt.DEEP, 0), OdysseyArt.alpha(OdysseyArt.DEEP, 120)}));
+        g.fillRect(x0, y0, bw, bh);
+        g.setColor(OdysseyArt.alpha(OdysseyArt.IVORY, 60));
+        g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        for (int c = 1; c < game.maze().width(); c++) {
+            for (int r = 1; r < game.maze().height(); r++) {
+                int x = x0 + c * TILE, y = y0 + r * TILE;
+                g.drawLine(x - 4, y, x + 4, y);
+                g.drawLine(x, y - 4, x, y + 4);
+            }
+        }
     }
 
-    /** A wall cell: shadow and foam in the water, then the creature on top. No frame, no box. */
+    /**
+     * A wall cell, styled by what lives there so the three kinds read apart at a glance:
+     * creatures (Cyclops, Scylla) are full size over a dark red danger shadow, Charybdis is a
+     * whirlpool sunk into the water with no shadow, and reefs / wrecks sit lower and smaller on a
+     * dark rock shadow. No frame, no box: every wall cell still blocks exactly as before.
+     */
     private void paintHazard(Graphics2D g, int r, int c, int x, int y) {
-        float cx = x + TILE / 2f, cy = y + TILE / 2f;
-        g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy + 6), TILE * 0.55f, new float[] {0f, 1f},
-                new Color[] {OdysseyArt.alpha(OdysseyArt.DEEP, 150), OdysseyArt.alpha(OdysseyArt.DEEP, 0)}));
-        g.fill(new Ellipse2D.Float(x - 4, y - 2, TILE + 8, TILE + 10));
-        g.setColor(OdysseyArt.alpha(Color.WHITE, 55));
-        g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[] {9f, 6f}, (r * 7 + c * 3) % 15));
-        g.draw(new Ellipse2D.Float(x + 8, y + TILE * 0.62f, TILE - 16, TILE * 0.28f));
-
         String art = OdysseyArt.obstacleFor(r, c);
-        int size = TILE - 4;
-        BufferedImage monster = OdysseyArt.scaled(art, size, size);
-        if (monster != null) {
-            g.drawImage(monster, x + 2, y + 2, null);
+        boolean creature = art.contains("cyclops") || art.contains("scylla");
+        boolean whirlpool = art.contains("charybdis");
+        float cx = x + TILE / 2f, cy = y + TILE / 2f;
+        int size = creature ? TILE + 2 : whirlpool ? TILE + 6 : TILE - 8;
+
+        if (whirlpool) {
+            g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy), TILE * 0.42f, new float[] {0f, 1f},
+                    new Color[] {OdysseyArt.alpha(new Color(0x041019), 200), OdysseyArt.alpha(OdysseyArt.DEEP, 0)}));
+            g.fill(new Ellipse2D.Float(cx - TILE * 0.42f, cy - TILE * 0.42f, TILE * 0.84f, TILE * 0.84f));
+        } else {
+            Color shade = creature ? new Color(0x4A1414) : OdysseyArt.DEEP;
+            g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy + 10), TILE * 0.5f, new float[] {0f, 1f},
+                    new Color[] {OdysseyArt.alpha(shade, creature ? 170 : 150), OdysseyArt.alpha(shade, 0)}));
+            g.fill(new Ellipse2D.Float(x - 2, y + 6, TILE + 4, TILE));
+        }
+
+        BufferedImage sprite = OdysseyArt.feathered(art, size, size);
+        int sx = Math.round(cx - size / 2f), sy = Math.round(cy - size / 2f) + (creature ? -2 : whirlpool ? 0 : 5);
+        if (sprite != null) {
+            g.drawImage(sprite, sx, sy, null);
         } else {
             g.setColor(new Color(0x5B5E63));
             g.fill(new Ellipse2D.Float(x + 14, y + 18, TILE - 28, TILE - 30));
@@ -170,6 +228,8 @@ final class BoardView extends JComponent {
         int x = x0 + p.col() * TILE, y = y0 + p.row() * TILE;
         Shape card = new RoundRectangle2D.Float(x + 3, y + 3, TILE - 6, TILE - 6, 16, 16);
         BufferedImage art = OdysseyArt.crop(rel, sx, sy, side, side, TILE - 6, TILE - 6);
+        g.setColor(OdysseyArt.alpha(Color.BLACK, 90));   // lifts the island above the water
+        g.fill(new RoundRectangle2D.Float(x + 5, y + 8, TILE - 6, TILE - 6, 16, 16));
         Shape before = g.getClip();
         g.clip(card);
         if (art != null) {
@@ -185,7 +245,7 @@ final class BoardView extends JComponent {
         g.setStroke(new BasicStroke(2f));
         g.setColor(accent);
         g.draw(card);
-        g.setFont(OdysseyArt.spaced(Font.BOLD, 12f, 0.1f));
+        g.setFont(OdysseyArt.text(Font.BOLD, 11f, 0.14f));
         g.setColor(Color.BLACK);
         OdysseyArt.centered(g, name, x + TILE / 2 + 1, y + TILE - 8);
         g.setColor(accent.brighter());
@@ -199,30 +259,40 @@ final class BoardView extends JComponent {
         g.setStroke(new BasicStroke(2.5f));
         g.setColor(OdysseyArt.GOLD);
         g.drawOval(x + 14, y + 14, TILE - 28, TILE - 28);
-        g.setFont(OdysseyArt.serif(Font.BOLD, 28f));
+        g.setFont(OdysseyArt.display(Font.BOLD, 28f, 0f));
         OdysseyArt.centered(g, "+", x + TILE / 2, y + TILE / 2 + 10);
     }
 
+    /**
+     * The ship is the one thing the player must always find: a soft shadow under it, a warm halo
+     * that no other object has, and a sprite slightly larger than a square. Drawn at the glide
+     * position, plus a quick bump toward a blocked edge.
+     */
     private void paintShip(Graphics2D g, Cell p, int x0, int y0, long now) {
-        float x = x0 + p.col() * TILE, y = y0 + p.row() * TILE;
+        float[] at = drawnCell(now);
+        float x = x0 + at[1] * TILE, y = y0 + at[0] * TILE;
         for (Fx f : effects) {
             if (f.kind() == Kind.COLLISION) {
-                double push = Math.sin(Math.PI * f.progress(now)) * 11;
+                float t = Math.min(1f, (now - f.start()) / (float) BUMP_MS);
+                double push = Math.sin(Math.PI * t) * BUMP_PX;
                 x += f.dc() * push;
                 y += f.dr() * push;
             }
         }
-        g.setColor(OdysseyArt.alpha(OdysseyArt.DEEP, 120));
-        g.fill(new Ellipse2D.Float(x + 10, y + 16, TILE - 20, TILE - 30));
-        g.setColor(OdysseyArt.alpha(OdysseyArt.GOLD, 150));
-        g.setStroke(new BasicStroke(1.5f));
-        g.draw(new Ellipse2D.Float(x + 10, y + 16, TILE - 20, TILE - 30));
-        BufferedImage ship = OdysseyArt.scaled("player/" + heading, TILE, TILE);
+        float cx = x + TILE / 2f, cy = y + TILE / 2f;
+        g.setColor(OdysseyArt.alpha(Color.BLACK, 70));
+        g.fill(new Ellipse2D.Float(cx - 26, cy - 14 + 6, 52, 30));
+        g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy), TILE * 0.5f, new float[] {0f, 0.6f, 1f},
+                new Color[] {OdysseyArt.alpha(OdysseyArt.GOLD, 120), OdysseyArt.alpha(OdysseyArt.GOLD, 45),
+                        OdysseyArt.alpha(OdysseyArt.GOLD, 0)}));
+        g.fill(new Ellipse2D.Float(cx - TILE * 0.5f, cy - TILE * 0.5f, TILE, TILE));
+        int size = TILE + 12;
+        BufferedImage ship = OdysseyArt.scaled("player/" + heading, size, size);
         if (ship != null) {
-            g.drawImage(ship, Math.round(x), Math.round(y), null);
+            g.drawImage(ship, Math.round(cx - size / 2f), Math.round(cy - size / 2f), null);
         } else {
             g.setColor(new Color(0xB8321F));
-            g.fill(new Ellipse2D.Float(x + 24, y + 24, TILE - 48, TILE - 48));
+            g.fill(new Ellipse2D.Float(cx - 18, cy - 18, 36, 36));
         }
     }
 

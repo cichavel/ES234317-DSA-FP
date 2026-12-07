@@ -27,6 +27,9 @@ public final class MazeApp extends JPanel {
     private final VictoryOverlay victory;
     private final JLabel message = new JLabel();
     private Cell hint;
+    private final Timer fade = new Timer(16, null);   // screen fade-in after START VOYAGE (cosmetic)
+    private long fadeStart;
+    private static final int FADE_MS = 450;
 
     public MazeApp(GameState game) { this(game, SoundBoard.silent()); }
 
@@ -39,7 +42,7 @@ public final class MazeApp extends JPanel {
         setBorder(new EmptyBorder(0, 18, 14, 18));
 
         board = new BoardView(game, () -> hint);
-        victory = new VictoryOverlay(game::moves, this::restart);
+        victory = new VictoryOverlay(game::moves, this::restart, board.getPreferredSize());
         JPanel stage = new JPanel();
         stage.setOpaque(false);
         stage.setLayout(new OverlayLayout(stage));
@@ -50,19 +53,22 @@ public final class MazeApp extends JPanel {
         stage.add(victory);   // added first, so it is painted on top of the board
         stage.add(board);
 
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+        // Three groups, spaced apart: sail (directions), help (Hint, Restart), settings (Sound).
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
         bar.setOpaque(false);
         direction(bar, "Up", "UP", -1, 0);
         direction(bar, "Down", "DOWN", 1, 0);
         direction(bar, "Left", "LEFT", 0, -1);
         direction(bar, "Right", "RIGHT", 0, 1);
+        bar.add(Box.createHorizontalStrut(22));
         JButton ask = new OdysseyArt.Button("Hint", 13f);
         ask.addActionListener(e -> { audio.play(SoundBoard.Cue.CLICK); showHint(); });
         bar.add(ask);
         JButton reset = new OdysseyArt.Button("Restart", 13f);
         reset.addActionListener(e -> { audio.play(SoundBoard.Cue.CLICK); restart(); });
         bar.add(reset);
-        JButton sound = new OdysseyArt.Button(TitleScreen.soundLabel(audio), 12f);
+        bar.add(Box.createHorizontalStrut(22));
+        JButton sound = new OdysseyArt.Button(TitleScreen.soundLabel(audio), 12f).quiet();
         sound.addActionListener(e -> audio.toggleMuted());
         audio.onChange(() -> sound.setText(TitleScreen.soundLabel(audio)));
         bar.add(sound);
@@ -72,14 +78,38 @@ public final class MazeApp extends JPanel {
         top.add(new Header(), BorderLayout.CENTER);
         top.add(bar, BorderLayout.SOUTH);
 
-        message.setFont(OdysseyArt.serif(Font.ITALIC, 15f));
-        message.setForeground(OdysseyArt.IVORY);
+        message.setFont(OdysseyArt.text(Font.ITALIC, 15f, 0f));
+        message.setForeground(OdysseyArt.alpha(OdysseyArt.IVORY, 215));
         message.setHorizontalAlignment(SwingConstants.CENTER);
 
         add(top, BorderLayout.NORTH);
         add(stage, BorderLayout.CENTER);
         add(message, BorderLayout.SOUTH);
         draw("Sail the ship from Troy (S) to Ithaca (E). Use the arrow keys or buttons.");
+        fade.addActionListener(e -> { if (fadeAlpha() == 0f) fade.stop(); repaint(); });
+    }
+
+    /** Soft fade from the dark of the title screen into the game. Input works during the fade. */
+    void fadeIn() {
+        fadeStart = System.currentTimeMillis();
+        fade.start();
+        repaint();
+    }
+
+    private float fadeAlpha() {
+        float t = (System.currentTimeMillis() - fadeStart) / (float) FADE_MS;
+        return t >= 1f ? 0f : (1f - t) * (1f - t);
+    }
+
+    @Override protected void paintChildren(Graphics g0) {
+        super.paintChildren(g0);
+        float a = fadeAlpha();
+        if (a > 0f) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setColor(OdysseyArt.alpha(OdysseyArt.DEEP, Math.round(255 * a)));
+            g.fillRect(0, 0, getWidth(), getHeight());
+            g.dispose();
+        }
     }
 
     private void direction(JPanel bar, String label, String key, int dr, int dc) {
@@ -91,6 +121,7 @@ public final class MazeApp extends JPanel {
                     hint = null;
                     board.sailed(dr, dc);
                     if (game.won()) {
+                        audio.stopMusic();
                         audio.play(SoundBoard.Cue.VICTORY);
                         board.celebrate(() -> { if (game.won()) victory.reveal(); });
                     } else {
@@ -100,7 +131,7 @@ public final class MazeApp extends JPanel {
                     board.blocked(dr, dc);
                     audio.play(SoundBoard.Cue.COLLISION);
                 }
-                draw(game.won() ? "Exit reached!" : moved ? "Keep exploring." : "No move.");
+                draw(game.won() ? "Voyage completed. Welcome home to Ithaca!" : moved ? "Keep exploring." : "No move.");
             }
         };
         bar.add(new OdysseyArt.Button(action, 13f));
@@ -112,6 +143,7 @@ public final class MazeApp extends JPanel {
         game.reset();
         hint = null;
         board.restarted();
+        audio.restartMusic();   // Restart and SAIL AGAIN both begin a new voyage: music from the top
         draw("Restarted.");
     }
 
@@ -128,7 +160,7 @@ public final class MazeApp extends JPanel {
 
     /** Refresh every view from the model; nothing here stores its own copy of position or moves. */
     private void draw(String feedback) {
-        message.setText("Moves " + game.moves() + "   |   " + feedback);
+        message.setText(feedback);   // the move count is shown in the header
         if (!game.won()) victory.setVisible(false);   // shown by the arrival effect once it finishes
         repaint();
     }
@@ -149,25 +181,25 @@ public final class MazeApp extends JPanel {
             int w = getWidth();
             g.setColor(OdysseyArt.alpha(OdysseyArt.BRONZE, 160));
             g.fillRect(0, getHeight() - 2, w, 2);
-            g.setFont(OdysseyArt.spaced(Font.BOLD, 34f, 0.12f));
+            g.setFont(OdysseyArt.display(Font.BOLD, 34f, 0.12f));
             OdysseyArt.title(g, "ODYSSEY", w / 2, 44);
-            g.setFont(OdysseyArt.spaced(Font.PLAIN, 13f, 0.35f));
-            g.setColor(OdysseyArt.IVORY);
+            g.setFont(OdysseyArt.text(Font.PLAIN, 12f, 0.4f));
+            g.setColor(OdysseyArt.alpha(OdysseyArt.IVORY, 200));
             OdysseyArt.centered(g, "THE JOURNEY HOME", w / 2, 66);
 
             int bx = w - 150;
-            OdysseyArt.frame(g, bx, 16, 150, 50, 14);
-            g.setFont(OdysseyArt.spaced(Font.BOLD, 11f, 0.2f));
+            g.setColor(OdysseyArt.alpha(OdysseyArt.NAVY, 200));
+            g.fillRoundRect(bx, 18, 150, 46, 14, 14);
+            g.setColor(OdysseyArt.alpha(OdysseyArt.BRONZE, 170));
+            g.setStroke(new BasicStroke(1.4f));
+            g.drawRoundRect(bx, 18, 149, 45, 14, 14);
+            g.setFont(OdysseyArt.text(Font.BOLD, 11f, 0.22f));
             g.setColor(OdysseyArt.SEAFOAM);
             g.drawString("MOVES", bx + 16, 46);
-            g.setFont(OdysseyArt.serif(Font.BOLD, 26f));
+            g.setFont(OdysseyArt.display(Font.BOLD, 28f, 0f));
             g.setColor(OdysseyArt.GOLD);
             String n = String.valueOf(game.moves());
-            g.drawString(n, bx + 134 - g.getFontMetrics().stringWidth(n), 50);
-
-            g.setFont(OdysseyArt.serif(Font.ITALIC, 13f));
-            g.setColor(OdysseyArt.alpha(OdysseyArt.IVORY, 200));
-            g.drawString(game.won() ? "Home in Ithaca" : "Sailing from Troy to Ithaca", 0, 46);
+            g.drawString(n, bx + 134 - g.getFontMetrics().stringWidth(n), 51);
             g.dispose();
         }
     }
@@ -182,7 +214,8 @@ public final class MazeApp extends JPanel {
             MazeApp app = new MazeApp(new GameState(DEMO, new BfsFinder()), audio);
             deck.add(new TitleScreen(audio, () -> {
                 cards.show(deck, "game");
-                audio.playIntro();
+                app.fadeIn();
+                audio.startMusic();
                 app.requestFocusInWindow();
             }), "title");
             deck.add(app, "game");

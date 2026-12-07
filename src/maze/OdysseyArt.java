@@ -38,7 +38,16 @@ final class OdysseyArt {
     private static final String[] OBSTACLES = {"obstacles/cyclops.png", "obstacles/scylla_tentacles.png",
             "obstacles/charybdis_whirlpool.png", "obstacles/rocky_reef.png", "obstacles/shipwreck.png"};
     private static final Map<String, BufferedImage> CACHE = new HashMap<>();
-    private static final String FAMILY = pickFamily();
+    /**
+     * The game's only two font families. DISPLAY, a high-contrast inscription-style serif, is for
+     * titles, headings and numbers. TEXT, a classical humanist face, is for subtitles, buttons,
+     * labels and messages. Hierarchy comes from size, weight and tracking, never a third family.
+     * Each picks the first family installed (macOS / Windows fallbacks), else Java's logical font.
+     */
+    private static final String DISPLAY = pickFamily(Font.SERIF,
+            "Cinzel", "Trajan Pro", "Didot", "Palatino Linotype", "Palatino", "Georgia");
+    private static final String TEXT = pickFamily(Font.SANS_SERIF,
+            "Optima", "Candara", "Gill Sans", "Gill Sans MT", "Segoe UI");
 
     private OdysseyArt() { }
 
@@ -59,21 +68,25 @@ final class OdysseyArt {
         return candidates.get(0);
     }
 
-    private static String pickFamily() {
+    private static String pickFamily(String fallback, String... wanted) {
         Set<String> installed = new HashSet<>(Arrays.asList(
                 GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
-        for (String f : new String[] {"Cinzel", "Trajan Pro", "Palatino", "Georgia"}) {
+        for (String f : wanted) {
             if (installed.contains(f)) return f;
         }
-        return Font.SERIF;
+        return fallback;
     }
 
-    static Font serif(int style, float size) { return new Font(FAMILY, style, 12).deriveFont(size); }
+    static Font display(int style, float size, float tracking) { return font(DISPLAY, style, size, tracking); }
 
-    static Font spaced(int style, float size, float tracking) {
+    static Font text(int style, float size, float tracking) { return font(TEXT, style, size, tracking); }
+
+    private static Font font(String family, int style, float size, float tracking) {
+        Font f = new Font(family, style, 12).deriveFont(size);
+        if (tracking == 0f) return f;
         Map<TextAttribute, Object> attrs = new HashMap<>();
         attrs.put(TextAttribute.TRACKING, tracking);
-        return serif(style, size).deriveFont(attrs);
+        return f.deriveFont(attrs);
     }
 
     /** Asset file decoded once; null when missing or unreadable (callers draw a fallback). */
@@ -137,6 +150,36 @@ final class OdysseyArt {
         return crop(rel, (src.getWidth() - sw) / 2, (src.getHeight() - sh) / 2, sw, sh, w, h);
     }
 
+    /**
+     * Scaled copy whose edges fade out in a soft ellipse, cached once per size. Removes the square
+     * edges of the supplied sprites so they sit in the water instead of looking like stickers.
+     */
+    static BufferedImage feathered(String rel, int w, int h) { return feathered(rel, w, h, 0.72f); }
+
+    /** As above; {@code reach} is the ellipse radius as a fraction of the size (smaller fades more). */
+    static BufferedImage feathered(String rel, int w, int h, float reach) {
+        String key = rel + "~feather" + reach + "@" + w + "x" + h;
+        if (CACHE.containsKey(key)) return CACHE.get(key);
+        BufferedImage src = scaled(rel, w, h);
+        BufferedImage out = null;
+        if (src != null) {
+            out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = out.createGraphics();
+            g.drawImage(src, 0, 0, null);
+            g.setComposite(AlphaComposite.DstIn);
+            java.awt.geom.AffineTransform ellipse = new java.awt.geom.AffineTransform();
+            ellipse.translate(w / 2.0, h / 2.0);
+            ellipse.scale(w * reach, h * reach);
+            g.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(0, 0), 1f, new java.awt.geom.Point2D.Float(0, 0),
+                    new float[] {0f, 0.8f, 1f}, new Color[] {Color.WHITE, Color.WHITE, alpha(Color.WHITE, 0)},
+                    MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB, ellipse));
+            g.fillRect(0, 0, w, h);
+            g.dispose();
+        }
+        CACHE.put(key, out);
+        return out;
+    }
+
     /** Deterministic per-cell choice, so obstacle art never changes between repaints. */
     static String obstacleFor(int r, int c) { return OBSTACLES[Math.floorMod(r * 2 + c * 3, OBSTACLES.length)]; }
 
@@ -171,7 +214,7 @@ final class OdysseyArt {
         g.setColor(BRONZE);
         g.drawRoundRect(x + 1, y + 1, w - 3, h - 3, arc, arc);
         g.setStroke(new BasicStroke(1f));
-        g.setColor(alpha(GOLD, 90));
+        g.setColor(alpha(GOLD, 45));
         g.drawRoundRect(x + 5, y + 5, w - 11, h - 11, Math.max(0, arc - 6), Math.max(0, arc - 6));
     }
 
@@ -189,6 +232,7 @@ final class OdysseyArt {
     /** Bronze plaque button with hover glow. Behaviour comes from the Action or listeners as usual. */
     static final class Button extends JButton {
         private final float size;
+        private boolean quiet;
 
         Button(String text, float size) {
             super(text);
@@ -202,6 +246,13 @@ final class OdysseyArt {
             init();
         }
 
+        /** Secondary style: outline only, so the main actions keep the visual weight. */
+        Button quiet() {
+            quiet = true;
+            setForeground(alpha(IVORY, 215));
+            return this;
+        }
+
         private void init() {
             setContentAreaFilled(false);
             setBorderPainted(false);
@@ -209,7 +260,7 @@ final class OdysseyArt {
             setOpaque(false);
             setRolloverEnabled(true);
             setForeground(IVORY);
-            setFont(spaced(Font.BOLD, size, 0.08f));
+            setFont(text(Font.BOLD, size, 0.08f));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setBorder(BorderFactory.createEmptyBorder(8, 18, 8, 18));
         }
@@ -219,14 +270,20 @@ final class OdysseyArt {
             int w = getWidth(), h = getHeight(), arc = h / 2;
             boolean hot = getModel().isRollover();
             boolean down = getModel().isPressed();
-            Color top = down ? new Color(0x5A2A14) : hot ? new Color(0x8E4A22) : new Color(0x6E3519);
-            g.setPaint(new GradientPaint(0, 0, top, 0, h, new Color(0x3A1A0C)));
-            g.fillRoundRect(1, 1, w - 2, h - 2, arc, arc);
-            g.setStroke(new BasicStroke(hot ? 2.4f : 1.8f));
-            g.setColor(hot ? GOLD : BRONZE);
-            g.drawRoundRect(1, 1, w - 3, h - 3, arc, arc);
-            g.setColor(alpha(GOLD, hot ? 120 : 60));
-            g.drawRoundRect(4, 4, w - 9, h - 9, Math.max(0, arc - 6), Math.max(0, arc - 6));
+            if (quiet) {
+                g.setColor(alpha(NAVY, down ? 230 : hot ? 200 : 140));
+                g.fillRoundRect(1, 1, w - 2, h - 2, arc, arc);
+                g.setStroke(new BasicStroke(1.2f));
+                g.setColor(alpha(hot ? GOLD : BRONZE, hot ? 230 : 150));
+                g.drawRoundRect(1, 1, w - 3, h - 3, arc, arc);
+            } else {
+                Color top = down ? new Color(0x5A2A14) : hot ? new Color(0x8E4A22) : new Color(0x6E3519);
+                g.setPaint(new GradientPaint(0, 0, top, 0, h, new Color(0x3A1A0C)));
+                g.fillRoundRect(1, 1, w - 2, h - 2, arc, arc);
+                g.setStroke(new BasicStroke(hot ? 2.2f : 1.6f));
+                g.setColor(hot ? GOLD : BRONZE);
+                g.drawRoundRect(1, 1, w - 3, h - 3, arc, arc);
+            }
             g.setFont(getFont());
             FontMetrics fm = g.getFontMetrics();
             g.setColor(hot ? Color.WHITE : getForeground());
