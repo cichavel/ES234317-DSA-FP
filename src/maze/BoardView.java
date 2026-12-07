@@ -241,6 +241,12 @@ final class BoardView extends JComponent {
         g.setPaint(new GradientPaint(0, y + TILE - 30, OdysseyArt.alpha(OdysseyArt.DEEP, 0), 0, y + TILE,
                 OdysseyArt.alpha(OdysseyArt.DEEP, 220)));
         g.fillRect(x, y + TILE - 30, TILE, 30);
+        float[] ship = drawnCell(System.currentTimeMillis());
+        float near = 1f - Math.min(1f, Math.abs(ship[0] - p.row()) + Math.abs(ship[1] - p.col()));
+        if (near > 0f) {   // ship in this cell: dim the island art so the ship stays easy to find
+            g.setColor(OdysseyArt.alpha(OdysseyArt.DEEP, Math.round(150 * near)));
+            g.fill(card);
+        }
         g.setClip(before);
         g.setStroke(new BasicStroke(2f));
         g.setColor(accent);

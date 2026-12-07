@@ -131,7 +131,7 @@ public final class MazeApp extends JPanel {
                     board.blocked(dr, dc);
                     audio.play(SoundBoard.Cue.COLLISION);
                 }
-                draw(game.won() ? "Voyage completed. Welcome home to Ithaca!" : moved ? "Keep exploring." : "No move.");
+                draw(game.won() ? "Exit reached!" : moved ? "Keep exploring." : "No move.");
             }
         };
         bar.add(new OdysseyArt.Button(action, 13f));
