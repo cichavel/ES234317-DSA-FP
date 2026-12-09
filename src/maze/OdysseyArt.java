@@ -150,36 +150,6 @@ final class OdysseyArt {
         return crop(rel, (src.getWidth() - sw) / 2, (src.getHeight() - sh) / 2, sw, sh, w, h);
     }
 
-    /**
-     * Scaled copy whose edges fade out in a soft ellipse, cached once per size. Removes the square
-     * edges of the supplied sprites so they sit in the water instead of looking like stickers.
-     */
-    static BufferedImage feathered(String rel, int w, int h) { return feathered(rel, w, h, 0.72f); }
-
-    /** As above; {@code reach} is the ellipse radius as a fraction of the size (smaller fades more). */
-    static BufferedImage feathered(String rel, int w, int h, float reach) {
-        String key = rel + "~feather" + reach + "@" + w + "x" + h;
-        if (CACHE.containsKey(key)) return CACHE.get(key);
-        BufferedImage src = scaled(rel, w, h);
-        BufferedImage out = null;
-        if (src != null) {
-            out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g = out.createGraphics();
-            g.drawImage(src, 0, 0, null);
-            g.setComposite(AlphaComposite.DstIn);
-            java.awt.geom.AffineTransform ellipse = new java.awt.geom.AffineTransform();
-            ellipse.translate(w / 2.0, h / 2.0);
-            ellipse.scale(w * reach, h * reach);
-            g.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(0, 0), 1f, new java.awt.geom.Point2D.Float(0, 0),
-                    new float[] {0f, 0.8f, 1f}, new Color[] {Color.WHITE, Color.WHITE, alpha(Color.WHITE, 0)},
-                    MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB, ellipse));
-            g.fillRect(0, 0, w, h);
-            g.dispose();
-        }
-        CACHE.put(key, out);
-        return out;
-    }
-
     /** Deterministic per-cell choice, so obstacle art never changes between repaints. */
     static String obstacleFor(int r, int c) { return OBSTACLES[Math.floorMod(r * 2 + c * 3, OBSTACLES.length)]; }
 

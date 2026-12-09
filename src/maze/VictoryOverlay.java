@@ -76,12 +76,15 @@ final class VictoryOverlay extends JPanel {
         int x = (w - CARD_W) / 2, y = (h - CARD_H) / 2;
         OdysseyArt.frame(g, x, y, CARD_W, CARD_H, 22);
 
-        BufferedImage home = OdysseyArt.image("locations/ithaca_finish.png");
+        // Ithaca island sprite (transparent): no photo frame. Its land spans about 15%-85% of the
+        // canvas height, so this places it between the card's top edge and the heading.
+        int side = 160;
+        BufferedImage home = OdysseyArt.scaled("locations/ithaca_finish.png", side, side);
         if (home != null) {
-            int iw = 210, ih = iw * home.getHeight() / home.getWidth();
-            g.drawImage(home, x + (CARD_W - iw) / 2, y + 22, iw, ih, null);
-            g.setColor(OdysseyArt.BRONZE);
-            g.drawRect(x + (CARD_W - iw) / 2, y + 22, iw, ih);
+            g.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(w / 2f, y + 82), 110f, new float[] {0f, 1f},
+                    new Color[] {OdysseyArt.alpha(OdysseyArt.GOLD, 70), OdysseyArt.alpha(OdysseyArt.GOLD, 0)}));
+            g.fillOval(w / 2 - 110, y + 82 - 110, 220, 220);
+            g.drawImage(home, (w - side) / 2, y, null);
         }
         g.setFont(OdysseyArt.display(Font.BOLD, 25f, 0.04f));
         OdysseyArt.title(g, "WELCOME HOME, ODYSSEUS!", w / 2, y + 160);

@@ -124,9 +124,9 @@ public final class MazeApp extends JPanel {
                         audio.stopMusic();
                         audio.play(SoundBoard.Cue.VICTORY);
                         board.celebrate(() -> { if (game.won()) victory.reveal(); });
-                    } else {
-                        audio.play(SoundBoard.Cue.MOVE);
                     }
+                    // No sound on a normal move: the music and the splash already carry it.
+                    // (Cue.MOVE stays in SoundBoard; call audio.play(SoundBoard.Cue.MOVE) here to bring it back.)
                 } else {
                     board.blocked(dr, dc);
                     audio.play(SoundBoard.Cue.COLLISION);

@@ -12,7 +12,6 @@ package maze;
 import java.awt.*;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
-import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -144,8 +143,8 @@ final class BoardView extends JComponent {
                 if (!maze.open(new Cell(r, c))) paintHazard(g, r, c, x0 + c * TILE, y0 + r * TILE);
             }
         }
-        landmark(g, maze.start(), x0, y0, "locations/troy_start.png", 80, 22, 120, "TROY", OdysseyArt.SEAFOAM);
-        landmark(g, maze.exit(), x0, y0, "locations/ithaca_finish.png", 120, 0, 143, "ITHACA", OdysseyArt.GOLD);
+        landmark(g, maze.start(), x0, y0, "locations/troy_start.png", "TROY", OdysseyArt.SEAFOAM);
+        landmark(g, maze.exit(), x0, y0, "locations/ithaca_finish.png", "ITHACA", OdysseyArt.GOLD);
 
         Cell h = hint.get();
         if (h != null) paintHint(g, h, x0, y0);
@@ -192,7 +191,8 @@ final class BoardView extends JComponent {
      * A wall cell, styled by what lives there so the three kinds read apart at a glance:
      * creatures (Cyclops, Scylla) are full size over a dark red danger shadow, Charybdis is a
      * whirlpool sunk into the water with no shadow, and reefs / wrecks sit lower and smaller on a
-     * dark rock shadow. No frame, no box: every wall cell still blocks exactly as before.
+     * dark rock shadow. The sprites are transparent PNGs with their own foam, drawn as they are
+     * (aspect kept, no mask). No frame, no box: every wall cell still blocks exactly as before.
      */
     private void paintHazard(Graphics2D g, int r, int c, int x, int y) {
         String art = OdysseyArt.obstacleFor(r, c);
@@ -203,16 +203,16 @@ final class BoardView extends JComponent {
 
         if (whirlpool) {
             g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy), TILE * 0.42f, new float[] {0f, 1f},
-                    new Color[] {OdysseyArt.alpha(new Color(0x041019), 200), OdysseyArt.alpha(OdysseyArt.DEEP, 0)}));
+                    new Color[] {OdysseyArt.alpha(new Color(0x041019), 150), OdysseyArt.alpha(OdysseyArt.DEEP, 0)}));
             g.fill(new Ellipse2D.Float(cx - TILE * 0.42f, cy - TILE * 0.42f, TILE * 0.84f, TILE * 0.84f));
         } else {
             Color shade = creature ? new Color(0x4A1414) : OdysseyArt.DEEP;
             g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy + 10), TILE * 0.5f, new float[] {0f, 1f},
-                    new Color[] {OdysseyArt.alpha(shade, creature ? 170 : 150), OdysseyArt.alpha(shade, 0)}));
+                    new Color[] {OdysseyArt.alpha(shade, creature ? 130 : 110), OdysseyArt.alpha(shade, 0)}));
             g.fill(new Ellipse2D.Float(x - 2, y + 6, TILE + 4, TILE));
         }
 
-        BufferedImage sprite = OdysseyArt.feathered(art, size, size);
+        BufferedImage sprite = OdysseyArt.scaled(art, size, size);
         int sx = Math.round(cx - size / 2f), sy = Math.round(cy - size / 2f) + (creature ? -2 : whirlpool ? 0 : 5);
         if (sprite != null) {
             g.drawImage(sprite, sx, sy, null);
@@ -222,40 +222,39 @@ final class BoardView extends JComponent {
         }
     }
 
-    /** Troy or Ithaca drawn inside its own S / E cell, from a square crop of the supplied panel. */
-    private void landmark(Graphics2D g, Cell p, int x0, int y0, String rel, int sx, int sy, int side,
-                          String name, Color accent) {
-        int x = x0 + p.col() * TILE, y = y0 + p.row() * TILE;
-        Shape card = new RoundRectangle2D.Float(x + 3, y + 3, TILE - 6, TILE - 6, 16, 16);
-        BufferedImage art = OdysseyArt.crop(rel, sx, sy, side, side, TILE - 6, TILE - 6);
-        g.setColor(OdysseyArt.alpha(Color.BLACK, 90));   // lifts the island above the water
-        g.fill(new RoundRectangle2D.Float(x + 5, y + 8, TILE - 6, TILE - 6, 16, 16));
-        Shape before = g.getClip();
-        g.clip(card);
-        if (art != null) {
-            g.drawImage(art, x + 3, y + 3, null);
-        } else {
-            g.setPaint(new GradientPaint(x, y, OdysseyArt.SEAFOAM, x, y + TILE, OdysseyArt.TEAL));
-            g.fill(card);
-        }
-        g.setPaint(new GradientPaint(0, y + TILE - 30, OdysseyArt.alpha(OdysseyArt.DEEP, 0), 0, y + TILE,
-                OdysseyArt.alpha(OdysseyArt.DEEP, 220)));
-        g.fillRect(x, y + TILE - 30, TILE, 30);
+    /** Island sprites have a 512 px canvas with transparent margins; this size keeps the land in its cell. */
+    private static final int ISLAND = TILE + 8;
+
+    /**
+     * Troy or Ithaca: the whole island sprite (transparent, with its own coast and foam) drawn in
+     * its S / E cell, no card or frame, over a soft glow in the endpoint's colour, and named below.
+     * While the ship sits on the island the island fades back so the ship stays easy to find.
+     */
+    private void landmark(Graphics2D g, Cell p, int x0, int y0, String rel, String name, Color accent) {
+        float cx = x0 + p.col() * TILE + TILE / 2f, cy = y0 + p.row() * TILE + TILE / 2f;
+        g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy + 4), TILE * 0.55f, new float[] {0f, 1f},
+                new Color[] {OdysseyArt.alpha(accent, 70), OdysseyArt.alpha(accent, 0)}));
+        g.fill(new Ellipse2D.Float(cx - TILE * 0.55f, cy + 4 - TILE * 0.55f, TILE * 1.1f, TILE * 1.1f));
+
+        BufferedImage island = OdysseyArt.scaled(rel, ISLAND, ISLAND);
         float[] ship = drawnCell(System.currentTimeMillis());
         float near = 1f - Math.min(1f, Math.abs(ship[0] - p.row()) + Math.abs(ship[1] - p.col()));
-        if (near > 0f) {   // ship in this cell: dim the island art so the ship stays easy to find
-            g.setColor(OdysseyArt.alpha(OdysseyArt.DEEP, Math.round(150 * near)));
-            g.fill(card);
+        Composite before = g.getComposite();
+        g.setComposite(AlphaComposite.SrcOver.derive(1f - 0.45f * near));
+        if (island != null) {
+            g.drawImage(island, Math.round(cx - ISLAND / 2f), Math.round(cy - ISLAND / 2f) - 4, null);
+        } else {
+            g.setColor(accent.darker());
+            g.fill(new Ellipse2D.Float(cx - 26, cy - 18, 52, 36));
         }
-        g.setClip(before);
-        g.setStroke(new BasicStroke(2f));
-        g.setColor(accent);
-        g.draw(card);
+        g.setComposite(before);
+
+        int baseline = y0 + p.row() * TILE + TILE - 6;
         g.setFont(OdysseyArt.text(Font.BOLD, 11f, 0.14f));
-        g.setColor(Color.BLACK);
-        OdysseyArt.centered(g, name, x + TILE / 2 + 1, y + TILE - 8);
+        g.setColor(OdysseyArt.alpha(Color.BLACK, 200));
+        OdysseyArt.centered(g, name, Math.round(cx) + 1, baseline + 1);
         g.setColor(accent.brighter());
-        OdysseyArt.centered(g, name, x + TILE / 2, y + TILE - 9);
+        OdysseyArt.centered(g, name, Math.round(cx), baseline);
     }
 
     private void paintHint(Graphics2D g, Cell p, int x0, int y0) {
@@ -271,7 +270,7 @@ final class BoardView extends JComponent {
 
     /**
      * The ship is the one thing the player must always find: a soft shadow under it, a warm halo
-     * that no other object has, and a sprite slightly larger than a square. Drawn at the glide
+     * that no other object has, and a sprite whose hull fills most of one square. Drawn at the glide
      * position, plus a quick bump toward a blocked edge.
      */
     private void paintShip(Graphics2D g, Cell p, int x0, int y0, long now) {
@@ -292,7 +291,7 @@ final class BoardView extends JComponent {
                 new Color[] {OdysseyArt.alpha(OdysseyArt.GOLD, 120), OdysseyArt.alpha(OdysseyArt.GOLD, 45),
                         OdysseyArt.alpha(OdysseyArt.GOLD, 0)}));
         g.fill(new Ellipse2D.Float(cx - TILE * 0.5f, cy - TILE * 0.5f, TILE, TILE));
-        int size = TILE + 12;
+        int size = TILE;   // the art fills about 87% of its canvas, so the hull stays inside the square
         BufferedImage ship = OdysseyArt.scaled("player/" + heading, size, size);
         if (ship != null) {
             g.drawImage(ship, Math.round(cx - size / 2f), Math.round(cy - size / 2f), null);
