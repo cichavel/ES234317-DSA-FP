@@ -18,17 +18,20 @@ public final class Checks {
 
     public static void main(String[] args) {
         Maze m = new Maze("S#E", "...");
-        GameState g = new GameState(m, new BfsFinder());
+        PathFinder finder = new BfsFinder();
+        GameState g = new GameState(m, finder);
         require(!m.open(new Cell(0, 1)), "wall");
         require(!m.open(new Cell(-1, 0)), "boundary");
         require(m.open(m.exit()), "exit is walkable");
         require(g.moves() == 0 && g.player().equals(m.start()), "initial state");
         System.out.println("Supplied model checks passed.");
         if (args.length == 0) return;
+
         require(m.neighbours(m.start()).equals(List.of(new Cell(1, 0))), "A: neighbours");
         require(!g.move(0, 1) && g.moves() == 0, "B: wall leaves state unchanged");
         require(g.move(1, 0) && g.moves() == 1, "B: legal move");
-                // ===== Tes minggu 1 (najwalina) =====
+
+        // ===== Tes minggu 1 (najwalina) =====
         require(m.neighbours(new Cell(0, 1)).isEmpty(), "A: tembok tidak punya tetangga");
         require(m.neighbours(new Cell(5, 5)).isEmpty(), "A: di luar peta tidak punya tetangga");
         require(m.neighbours(new Cell(1, 1)).equals(List.of(new Cell(1, 0), new Cell(1, 2))), "A: lorong");
@@ -36,7 +39,7 @@ public final class Checks {
         Maze j = new Maze("S.E", "...", "...");
         require(j.neighbours(new Cell(1, 1)).size() == 4, "A: persimpangan punya 4 tetangga");
         Maze se = new Maze("SE");
-        GameState s = new GameState(se, new BfsFinder());
+        GameState s = new GameState(se, finder);
         require(!s.move(0, -1) && s.moves() == 0, "B: ke kiri dari start ditolak");
         require(!s.move(1, 1) && s.moves() == 0, "B: diagonal ditolak");
         require(s.move(0, 1) && s.won() && s.moves() == 1, "B: ke kanan langsung menang");
@@ -49,6 +52,23 @@ public final class Checks {
         List<Cell> route = g.route();
         require(route.size() == 5 && route.get(0).equals(m.start())
                 && route.get(4).equals(m.exit()), "C: four-step detour");
+
+        // ===== Tes minggu 2: loop, tanpa jalan, singleton =====
+        Maze loopMaze = new Maze("S.", ".E");
+        List<Cell> loopRoute = finder.path(loopMaze, loopMaze.start(), loopMaze.exit());
+        require(loopRoute.size() == 3
+                && loopRoute.get(0).equals(loopMaze.start())
+                && loopRoute.get(2).equals(loopMaze.exit()), "C: loop shortest path (2 moves)");
+
+        Maze noPathMaze = new Maze("S#E");
+        List<Cell> noPathRoute = finder.path(noPathMaze, noPathMaze.start(), noPathMaze.exit());
+        require(noPathRoute.isEmpty(), "C: unreachable exit returns empty list");
+
+        Cell sameCell = m.start();
+        List<Cell> singletonRoute = finder.path(m, sameCell, sameCell);
+        require(singletonRoute.equals(List.of(sameCell)), "C: singleton route when from equals to");
+        System.out.println("Tes minggu 2 (loop, tanpa jalan, singleton) lolos.");
+
         System.out.println("First three milestones passed. Add the remaining guide cases.");
     }
 }
