@@ -131,7 +131,7 @@ public final class MazeApp extends JPanel {
                     board.blocked(dr, dc);
                     audio.play(SoundBoard.Cue.COLLISION);
                 }
-                draw(game.won() ? "Exit reached!" : moved ? "Keep exploring." : "No move.");
+                draw(game.won() ? victoryMessage() : moved ? "Keep exploring." : "No move.");
             }
         };
         bar.add(new OdysseyArt.Button(action, 13f));
@@ -152,10 +152,22 @@ public final class MazeApp extends JPanel {
         try {
             List<Cell> route = game.route();
             hint = route.size() > 1 ? route.get(1) : null;
-            draw(hint == null ? "No route to the exit." : "Try the tile marked +.");
+            draw(hint == null ? "No route to the exit."
+                    : "Hint: go " + game.player().directionTo(hint) + " to the tile marked +.");
         } catch (UnsupportedOperationException unfinished) {
             draw(unfinished.getMessage());
         }
+    }
+
+    /** Victory summary: player's moves compared with the shortest possible from the entrance. */
+    private String victoryMessage() {
+        int best = game.shortestFromStart();
+        if (best < 0) {
+            return "Exit reached in " + game.moves() + " moves.";
+        }
+        int extra = game.moves() - best;
+        return "Exit reached in " + game.moves() + " moves. Shortest: " + best
+                + (extra == 0 ? ". Perfect route!" : " (" + extra + " extra).");
     }
 
     /** Refresh every view from the model; nothing here stores its own copy of position or moves. */

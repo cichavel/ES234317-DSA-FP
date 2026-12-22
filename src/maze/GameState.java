@@ -48,4 +48,10 @@ public final class GameState {
     }
 
     public List<Cell> route() { return finder.path(maze, player, maze.exit()); }
+
+    /** Fewest moves from the entrance to the exit, or -1 when the exit is unreachable. */
+    public int shortestFromStart() {
+        List<Cell> best = finder.path(maze, maze.start(), maze.exit());
+        return best.isEmpty() ? -1 : best.size() - 1;
+    }
 }
