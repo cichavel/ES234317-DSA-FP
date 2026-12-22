@@ -35,8 +35,6 @@ final class OdysseyArt {
     static final String ASSETS = "ODYSSEY_HANDOFF/assets/";
     static final Path ROOT = findRoot();
 
-    private static final String[] OBSTACLES = {"obstacles/cyclops.png", "obstacles/scylla_tentacles.png",
-            "obstacles/charybdis_whirlpool.png", "obstacles/rocky_reef.png", "obstacles/shipwreck.png"};
     private static final Map<String, BufferedImage> CACHE = new HashMap<>();
     /**
      * The game's only two font families. DISPLAY, a high-contrast inscription-style serif, is for
@@ -150,8 +148,33 @@ final class OdysseyArt {
         return crop(rel, (src.getWidth() - sw) / 2, (src.getHeight() - sh) / 2, sw, sh, w, h);
     }
 
-    /** Deterministic per-cell choice, so obstacle art never changes between repaints. */
-    static String obstacleFor(int r, int c) { return OBSTACLES[Math.floorMod(r * 2 + c * 3, OBSTACLES.length)]; }
+    /** Square sprite washed with a translucent colour on its opaque pixels only; null = no wash. */
+    static BufferedImage tinted(String rel, int size, Color tint) {
+        BufferedImage src = scaled(rel, size, size);
+        if (tint == null || src == null) return src;
+        String key = rel + "@" + size + "~" + tint.getRGB();
+        if (CACHE.containsKey(key)) return CACHE.get(key);
+        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = out.createGraphics();
+        g.drawImage(src, 0, 0, null);
+        g.setComposite(AlphaComposite.SrcAtop);
+        g.setColor(tint);
+        g.fillRect(0, 0, size, size);
+        g.dispose();
+        CACHE.put(key, out);
+        return out;
+    }
+
+    /** Soft darkness behind a card. It fades out before the edges, so no box shows on the sea. */
+    static void dim(Graphics2D g, int w, int h) {
+        Graphics2D d = (Graphics2D) g.create();
+        d.translate(w / 2.0, h / 2.0);
+        d.scale(1, h / (double) w);
+        d.setPaint(new RadialGradientPaint(0f, 0f, w / 2f, new float[] {0f, 0.55f, 1f},
+                new Color[] {alpha(DEEP, 200), alpha(DEEP, 150), alpha(DEEP, 0)}));
+        d.fillRect(-w / 2, -w / 2, w, w);
+        d.dispose();
+    }
 
     static Graphics2D smooth(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();

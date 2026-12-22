@@ -10,3 +10,8 @@ src/maze/SoundBoard.java
 src/maze/BoardView.java
 src/maze/TitleScreen.java
 src/maze/VictoryOverlay.java
+src/maze/Chapter.java
+src/maze/StoryCard.java
+src/maze/Voyage.java
+src/maze/Hunter.java
+test/maze/ChapterChecks.java

@@ -11,6 +11,7 @@ package maze;
 
 import java.awt.*;
 import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
@@ -20,8 +21,8 @@ import javax.swing.JComponent;
 import javax.swing.Timer;
 
 /**
- * Paints the maze as one continuous sea. It only reads Maze and GameState: walls, start, exit,
- * position and moves always come from the model. The only state kept here is cosmetic: the
+ * Paints everything that floats on the sea (MazeApp paints the sea itself). It only reads Maze,
+ * GameState and Hunter: walls, start, exit, position and moves always come from the model. The only state kept here is cosmetic: the
  * ship's heading, where the ship is drawn while it glides into the cell the model already moved
  * it to, and short-lived effects (glide, splash, collision, victory) driven by a Swing Timer
  * that stops as soon as no effect is running.
@@ -36,8 +37,12 @@ final class BoardView extends JComponent {
     private static final int SPLASH_MS = 450;
     private static final int COLLISION_MS = 320;   // impact burst; the ship's bump is the first BUMP_MS
     static final int VICTORY_MS = 1100;
+    static final int CAUGHT_MS = 1700;
+    private static final int TRAIL_STEP_MS = 60;   // delay between two pieces of the hint trail
+    private static final int TRAIL_FADE_MS = 350;
+    private static final int PROWL_MS = 260;       // the beast slides slower than the ship
 
-    private enum Kind { GLIDE, SPLASH, COLLISION, VICTORY }
+    private enum Kind { GLIDE, SPLASH, COLLISION, VICTORY, CAUGHT, SINK }
 
     /** One running effect. Effects never touch the model. */
     private record Fx(Kind kind, Cell at, int dr, int dc, long start, int duration) {
@@ -46,17 +51,35 @@ final class BoardView extends JComponent {
 
     private final GameState game;
     private final Supplier<Cell> hint;
+    private final Supplier<List<Cell>> hintRoute;
+    private final Chapter chapter;
+    private final Hunter hunter;       // null in a chapter without one
+    private Cell beastFrom;            // cosmetic: where the beast is drawn sliding from
+    private long prowlStart;
+    private String lostTitle = "";
+    private List<Cell> shownRoute = List.of();   // the hint route now being drawn, and since when
+    private long routeStart;
     private final List<Fx> effects = new ArrayList<>();
     private final Timer animation;
     private Timer victoryDelay;
-    private String heading = "ship_right.png";
+    /** Keeps the monsters moving while this board is on screen. */
+    private final Timer sway = new Timer(40, e -> { if (isShowing()) repaint(); });
+    // The sprites' bows (painted eye, sail, pennant) point opposite to their file names, so each
+    // direction uses the file whose bow really points that way.
+    private static final String BOW_UP = "ship_down.png", BOW_DOWN = "ship_up.png";
+    private static final String BOW_LEFT = "ship_right.png", BOW_RIGHT = "ship_left.png";
+    private static final Color BEAST_RED = new Color(0xC8321E);
+    private String heading = BOW_RIGHT;
     // Drawn ship position in cell units while gliding; the model's position is already final.
     private float fromRow, fromCol, toRow, toCol;
     private long glideStart;
 
-    BoardView(GameState game, Supplier<Cell> hint) {
+    BoardView(GameState game, Supplier<Cell> hint, Supplier<List<Cell>> hintRoute, Chapter chapter, Hunter hunter) {
         this.game = game;
         this.hint = hint;
+        this.hintRoute = hintRoute;
+        this.chapter = chapter;
+        this.hunter = hunter;
         Maze maze = game.maze();
         setPreferredSize(new Dimension(maze.width() * TILE + 2 * PAD, maze.height() * TILE + 2 * PAD));
         settle(game.player());
@@ -68,12 +91,22 @@ final class BoardView extends JComponent {
         });
     }
 
+    @Override public void addNotify() { super.addNotify(); sway.start(); }
+
+    @Override public void removeNotify() { sway.stop(); super.removeNotify(); }
+
+    /** Where the maze itself lies inside this component. */
+    Rectangle field() {
+        int w = game.maze().width() * TILE, h = game.maze().height() * TILE;
+        return new Rectangle((getWidth() - w) / 2, (getHeight() - h) / 2, w, h);
+    }
+
     /**
      * Successful move: turn the ship, glide it from where it is drawn now into the new cell, and
      * splash there. A move during a glide starts from the drawn spot, so the ship never jumps.
      */
     void sailed(int dr, int dc) {
-        heading = dr < 0 ? "ship_up.png" : dr > 0 ? "ship_down.png" : dc < 0 ? "ship_left.png" : "ship_right.png";
+        heading = dr < 0 ? BOW_UP : dr > 0 ? BOW_DOWN : dc < 0 ? BOW_LEFT : BOW_RIGHT;
         long now = System.currentTimeMillis();
         float[] here = drawnCell(now);
         fromRow = here[0];
@@ -104,6 +137,21 @@ final class BoardView extends JComponent {
                 System.currentTimeMillis(), COLLISION_MS));
     }
 
+    /** The beast has just swum one square: slide it from {@code before} to where it is now. */
+    void hunted(Cell before) {
+        beastFrom = before;
+        prowlStart = System.currentTimeMillis();
+    }
+
+    /** The chapter is lost: darken the sea until MazeApp starts the chapter over. */
+    void lost(String title) {
+        lostTitle = title;
+        start(new Fx(Kind.CAUGHT, game.player(), 0, 0, System.currentTimeMillis(), CAUGHT_MS));
+    }
+
+    /** The storm takes the ship: it spins, shrinks and goes under. */
+    void sink() { start(new Fx(Kind.SINK, game.player(), 0, 0, System.currentTimeMillis(), CAUGHT_MS)); }
+
     /** Arrival at Ithaca: golden glow and sparkles, then run {@code then} (shows the victory screen). */
     void celebrate(Runnable then) {
         start(new Fx(Kind.VICTORY, game.maze().exit(), 0, 0, System.currentTimeMillis(), VICTORY_MS));
@@ -114,7 +162,8 @@ final class BoardView extends JComponent {
     }
 
     void restarted() {
-        heading = "ship_right.png";
+        heading = BOW_RIGHT;
+        beastFrom = null;
         settle(game.player());
         effects.clear();
         animation.stop();
@@ -131,59 +180,65 @@ final class BoardView extends JComponent {
     @Override protected void paintComponent(Graphics g0) {
         Graphics2D g = OdysseyArt.smooth(g0);
         Maze maze = game.maze();
-        int bw = maze.width() * TILE, bh = maze.height() * TILE;
-        int x0 = (getWidth() - bw) / 2, y0 = (getHeight() - bh) / 2;
+        int x0 = field().x, y0 = field().y;
         long now = System.currentTimeMillis();
-
-        OdysseyArt.frame(g, x0 - PAD, y0 - PAD, bw + 2 * PAD, bh + 2 * PAD, 16);
-        paintSea(g, x0, y0, bw, bh);
 
         for (int r = 0; r < maze.height(); r++) {
             for (int c = 0; c < maze.width(); c++) {
-                if (!maze.open(new Cell(r, c))) paintHazard(g, r, c, x0 + c * TILE, y0 + r * TILE);
+                if (!maze.open(new Cell(r, c))) paintHazard(g, r, c, x0 + c * TILE, y0 + r * TILE, now);
             }
         }
-        landmark(g, maze.start(), x0, y0, "locations/troy_start.png", "TROY", OdysseyArt.SEAFOAM);
-        landmark(g, maze.exit(), x0, y0, "locations/ithaca_finish.png", "ITHACA", OdysseyArt.GOLD);
+        landmark(g, maze.start(), x0, y0, chapter.from(), OdysseyArt.SEAFOAM);
+        landmark(g, maze.exit(), x0, y0, chapter.to(), OdysseyArt.GOLD);
 
+        if (!game.won()) paintOpenWater(g, x0, y0);
+        paintRoute(g, x0, y0, now);
         Cell h = hint.get();
         if (h != null) paintHint(g, h, x0, y0);
         for (Fx f : effects) if (f.kind() == Kind.SPLASH) paintWake(g, f, x0, y0, now);
         for (Fx f : effects) if (f.kind() == Kind.VICTORY) paintGlow(g, f, x0, y0, now);
         paintShip(g, game.player(), x0, y0, now);
+        if (hunter != null) paintBeast(g, x0, y0, now);
         for (Fx f : effects) {
             switch (f.kind()) {
                 case SPLASH -> paintDroplets(g, f, x0, y0, now);
                 case COLLISION -> paintImpact(g, f, x0, y0, now);
                 case VICTORY -> paintSparkles(g, f, x0, y0, now);
+                case CAUGHT -> paintCaught(g, f, now);
                 default -> { }   // GLIDE only moves the ship (paintShip)
             }
         }
         g.dispose();
     }
 
-    /** One continuous ocean image, cropped to the board's proportions and scaled once (cached). */
-    private void paintSea(Graphics2D g, int x0, int y0, int bw, int bh) {
-        BufferedImage sea = OdysseyArt.cover("tiles/ocean_background.png", bw, bh);
-        if (sea != null) {
-            g.drawImage(sea, x0, y0, null);
-        } else {
-            g.setPaint(new GradientPaint(x0, y0, OdysseyArt.TEAL, x0, y0 + bh, OdysseyArt.NAVY));
-            g.fillRect(x0, y0, bw, bh);
+    /**
+     * The hint's whole route as a gold trail that grows from the ship to the exit: every piece fades
+     * in a little after the one before it. The route itself was complete the moment BFS returned it.
+     */
+    private void paintRoute(Graphics2D g, int x0, int y0, long now) {
+        List<Cell> route = hintRoute.get();
+        if (route != shownRoute) {
+            shownRoute = route;
+            routeStart = now;
         }
-        // Soft vignette for depth, then tiny marks where four squares meet: enough to count
-        // squares without drawing a table over the sea. The grid itself (Maze) is unchanged.
-        g.setPaint(new RadialGradientPaint(new Point2D.Float(x0 + bw / 2f, y0 + bh / 2f), Math.max(bw, bh) * 0.75f,
-                new float[] {0.55f, 1f}, new Color[] {OdysseyArt.alpha(OdysseyArt.DEEP, 0), OdysseyArt.alpha(OdysseyArt.DEEP, 120)}));
-        g.fillRect(x0, y0, bw, bh);
-        g.setColor(OdysseyArt.alpha(OdysseyArt.IVORY, 60));
-        g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        for (int c = 1; c < game.maze().width(); c++) {
-            for (int r = 1; r < game.maze().height(); r++) {
-                int x = x0 + c * TILE, y = y0 + r * TILE;
-                g.drawLine(x - 4, y, x + 4, y);
-                g.drawLine(x, y - 4, x, y + 4);
-            }
+        g.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[] {1f, 11f}, 0f));
+        for (int i = 1; i < route.size(); i++) {
+            float in = Math.min(1f, (now - routeStart - (i - 1) * TRAIL_STEP_MS) / (float) TRAIL_FADE_MS);
+            if (in <= 0f) break;
+            Cell a = route.get(i - 1), b = route.get(i);
+            g.setColor(OdysseyArt.alpha(OdysseyArt.GOLD, Math.round(255 * in)));
+            g.draw(new Line2D.Float(centerX(a, x0), centerY(a, y0), centerX(b, x0), centerY(b, y0)));
+        }
+    }
+
+    /** A faint ring on every square the ship can sail to now: Maze.neighbours of its position. */
+    private void paintOpenWater(Graphics2D g, int x0, int y0) {
+        g.setStroke(new BasicStroke(1.6f));
+        g.setColor(OdysseyArt.alpha(OdysseyArt.IVORY, 95));
+        for (Cell p : game.maze().neighbours(game.player())) {
+            if (p.equals(hint.get())) continue;   // the hint has its own, stronger mark
+            float cx = centerX(p, x0), cy = centerY(p, y0);
+            g.draw(new Ellipse2D.Float(cx - 7, cy - 4.5f, 14, 9));
         }
     }
 
@@ -194,8 +249,8 @@ final class BoardView extends JComponent {
      * dark rock shadow. The sprites are transparent PNGs with their own foam, drawn as they are
      * (aspect kept, no mask). No frame, no box: every wall cell still blocks exactly as before.
      */
-    private void paintHazard(Graphics2D g, int r, int c, int x, int y) {
-        String art = OdysseyArt.obstacleFor(r, c);
+    private void paintHazard(Graphics2D g, int r, int c, int x, int y, long now) {
+        String art = chapter.hazardAt(r, c);
         boolean creature = art.contains("cyclops") || art.contains("scylla");
         boolean whirlpool = art.contains("charybdis");
         float cx = x + TILE / 2f, cy = y + TILE / 2f;
@@ -212,10 +267,21 @@ final class BoardView extends JComponent {
             g.fill(new Ellipse2D.Float(x - 2, y + 6, TILE + 4, TILE));
         }
 
-        BufferedImage sprite = OdysseyArt.scaled(art, size, size);
+        // Wrecks are darkened and heeled over, so they never look like the player's own ship.
+        boolean wreck = art.equals(Chapter.WRECK);
+        BufferedImage sprite = OdysseyArt.tinted(art, size, wreck ? OdysseyArt.alpha(OdysseyArt.DEEP, 135) : null);
         int sx = Math.round(cx - size / 2f), sy = Math.round(cy - size / 2f) + (creature ? -2 : whirlpool ? 0 : 5);
         if (sprite != null) {
-            g.drawImage(sprite, sx, sy, null);
+            Graphics2D s = (Graphics2D) g.create();
+            // Only the monsters are alive: Charybdis turns, Scylla sways, the Cyclops rises and
+            // sinks. They never leave their own square, so the maze stays the same graph.
+            double beat = now / 700.0 + r * 1.7 + c;
+            if (wreck) s.rotate(Math.toRadians(-24), cx, cy);
+            else if (whirlpool) s.rotate(-(now % 9000) / 9000.0 * 2 * Math.PI, cx, cy);
+            else if (art.contains("scylla")) s.rotate(Math.toRadians(5 * Math.sin(beat)), cx, y + TILE);
+            else if (creature) s.translate(0, 3 * Math.sin(beat));
+            s.drawImage(sprite, sx, sy, null);
+            s.dispose();
         } else {
             g.setColor(new Color(0x5B5E63));
             g.fill(new Ellipse2D.Float(x + 14, y + 18, TILE - 28, TILE - 30));
@@ -226,17 +292,17 @@ final class BoardView extends JComponent {
     private static final int ISLAND = TILE + 8;
 
     /**
-     * Troy or Ithaca: the whole island sprite (transparent, with its own coast and foam) drawn in
+     * The island at S or E: the whole island sprite (transparent, with its own coast and foam) drawn in
      * its S / E cell, no card or frame, over a soft glow in the endpoint's colour, and named below.
      * While the ship sits on the island the island fades back so the ship stays easy to find.
      */
-    private void landmark(Graphics2D g, Cell p, int x0, int y0, String rel, String name, Color accent) {
+    private void landmark(Graphics2D g, Cell p, int x0, int y0, Chapter.Island place, Color accent) {
         float cx = x0 + p.col() * TILE + TILE / 2f, cy = y0 + p.row() * TILE + TILE / 2f;
         g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy + 4), TILE * 0.55f, new float[] {0f, 1f},
                 new Color[] {OdysseyArt.alpha(accent, 70), OdysseyArt.alpha(accent, 0)}));
         g.fill(new Ellipse2D.Float(cx - TILE * 0.55f, cy + 4 - TILE * 0.55f, TILE * 1.1f, TILE * 1.1f));
 
-        BufferedImage island = OdysseyArt.scaled(rel, ISLAND, ISLAND);
+        BufferedImage island = OdysseyArt.tinted(place.art(), ISLAND, place.tint());
         float[] ship = drawnCell(System.currentTimeMillis());
         float near = 1f - Math.min(1f, Math.abs(ship[0] - p.row()) + Math.abs(ship[1] - p.col()));
         Composite before = g.getComposite();
@@ -252,9 +318,9 @@ final class BoardView extends JComponent {
         int baseline = y0 + p.row() * TILE + TILE - 6;
         g.setFont(OdysseyArt.text(Font.BOLD, 11f, 0.14f));
         g.setColor(OdysseyArt.alpha(Color.BLACK, 200));
-        OdysseyArt.centered(g, name, Math.round(cx) + 1, baseline + 1);
+        OdysseyArt.centered(g, place.name(), Math.round(cx) + 1, baseline + 1);
         g.setColor(accent.brighter());
-        OdysseyArt.centered(g, name, Math.round(cx), baseline);
+        OdysseyArt.centered(g, place.name(), Math.round(cx), baseline);
     }
 
     private void paintHint(Graphics2D g, Cell p, int x0, int y0) {
@@ -285,6 +351,16 @@ final class BoardView extends JComponent {
             }
         }
         float cx = x + TILE / 2f, cy = y + TILE / 2f;
+        for (Fx f : effects) {
+            if (f.kind() != Kind.SINK) continue;
+            float t = Math.min(1f, f.progress(now) * 1.15f);
+            g = (Graphics2D) g.create();   // the turn, size and fade apply to the ship only
+            g.translate(cx, cy + 14 * t);
+            g.rotate(t * t * 2.5 * Math.PI);
+            g.scale(1 - 0.75 * t, 1 - 0.75 * t);
+            g.translate(-cx, -cy);
+            g.setComposite(AlphaComposite.SrcOver.derive(1f - t * t));
+        }
         g.setColor(OdysseyArt.alpha(Color.BLACK, 70));
         g.fill(new Ellipse2D.Float(cx - 26, cy - 14 + 6, 52, 30));
         g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy), TILE * 0.5f, new float[] {0f, 0.6f, 1f},
@@ -299,6 +375,40 @@ final class BoardView extends JComponent {
             g.setColor(new Color(0xB8321F));
             g.fill(new Ellipse2D.Float(cx - 18, cy - 18, 36, 36));
         }
+    }
+
+    /** The one monster that leaves its square: Scylla's sprite in Poseidon's dark, with a red halo. */
+    private void paintBeast(Graphics2D g, int x0, int y0, long now) {
+        Cell to = hunter.position(), from = beastFrom == null ? to : beastFrom;
+        float t = Math.min(1f, (now - prowlStart) / (float) PROWL_MS);
+        t = t * t * (3 - 2 * t);
+        float cx = centerX(from, x0) + (centerX(to, x0) - centerX(from, x0)) * t;
+        float cy = centerY(from, y0) + (centerY(to, y0) - centerY(from, y0)) * t;
+        int gap = Math.abs(to.row() - game.player().row()) + Math.abs(to.col() - game.player().col());
+        boolean close = gap <= 3;   // warn: it is near
+        int glow = (close ? 220 : 165) + (int) (30 * Math.sin(now / 180.0));
+        g.setPaint(new RadialGradientPaint(new Point2D.Float(cx, cy), TILE * 0.6f, new float[] {0f, 0.55f, 1f},
+                new Color[] {OdysseyArt.alpha(BEAST_RED, glow), OdysseyArt.alpha(BEAST_RED, glow / 2),
+                        OdysseyArt.alpha(BEAST_RED, 0)}));
+        g.fill(new Ellipse2D.Float(cx - TILE * 0.6f, cy - TILE * 0.6f, TILE * 1.2f, TILE * 1.2f));
+        g.setStroke(new BasicStroke(close ? 3.5f : 1.8f));
+        g.setColor(OdysseyArt.alpha(new Color(0xFF5A3C), close ? 240 : 150));
+        g.draw(new Ellipse2D.Float(cx - TILE * 0.48f, cy - TILE * 0.48f, TILE * 0.96f, TILE * 0.96f));
+        BufferedImage sprite = OdysseyArt.tinted("obstacles/scylla_tentacles.png", TILE, new Color(70, 10, 110, 105));
+        Graphics2D s = (Graphics2D) g.create();
+        s.rotate(Math.toRadians(8 * Math.sin(now / 260.0)), cx, cy + TILE / 2f);
+        if (sprite != null) s.drawImage(sprite, Math.round(cx - TILE / 2f), Math.round(cy - TILE / 2f), null);
+        s.dispose();
+    }
+
+    private void paintCaught(Graphics2D g, Fx f, long now) {
+        float in = Math.min(1f, f.progress(now) * 4);
+        g.setComposite(AlphaComposite.SrcOver.derive(in));
+        OdysseyArt.dim(g, getWidth(), getHeight());
+        g.setFont(OdysseyArt.display(Font.BOLD, 40f, 0.06f));
+        OdysseyArt.title(g, lostTitle, getWidth() / 2, getHeight() / 2);
+        OdysseyArt.ornament(g, getWidth() / 2, getHeight() / 2 + 26, 190);
+        g.setComposite(AlphaComposite.SrcOver);
     }
 
     private static float centerX(Cell p, int x0) { return x0 + p.col() * TILE + TILE / 2f; }

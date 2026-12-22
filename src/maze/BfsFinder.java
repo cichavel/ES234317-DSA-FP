@@ -20,31 +20,31 @@ import java.util.Queue;
 public final class BfsFinder implements PathFinder {
     @Override
     public List<Cell> path(Maze maze, Cell from, Cell to) {
-       Queue<Cell> frontier = new ArrayDeque<>();
-Map<Cell, Cell> parent = new HashMap<>();
+        Queue<Cell> frontier = new ArrayDeque<>();
+        Map<Cell, Cell> parent = new HashMap<>();
 
-frontier.add(from);
-parent.put(from, null);
+        frontier.add(from);
+        parent.put(from, null);
 
-while (!frontier.isEmpty()) {
-    Cell current = frontier.remove();
-    if (current.equals(to)) break;
+        while (!frontier.isEmpty()) {
+            Cell current = frontier.remove();
+            if (current.equals(to)) break;
 
-    for (Cell next : maze.neighbours(current)) {
-        if (!parent.containsKey(next)) {
-            parent.put(next, current);
-            frontier.add(next);
+            for (Cell next : maze.neighbours(current)) {
+                if (!parent.containsKey(next)) {
+                    parent.put(next, current);
+                    frontier.add(next);
+                }
+            }
         }
-    }
-}
 
-if (!parent.containsKey(to)) return List.of();
+        if (!parent.containsKey(to)) return List.of();
 
-List<Cell> route = new ArrayList<>();
-for (Cell c = to; c != null; c = parent.get(c)) {
-    route.add(c);
-}
-Collections.reverse(route);
-return route;
+        List<Cell> route = new ArrayList<>();
+        for (Cell c = to; c != null; c = parent.get(c)) {
+            route.add(c);
+        }
+        Collections.reverse(route);
+        return route;
     }
 }

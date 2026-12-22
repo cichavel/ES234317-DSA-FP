@@ -12,12 +12,14 @@ package maze;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
@@ -28,42 +30,45 @@ import javax.sound.sampled.FloatControl;
  * Each file is opened once as a Clip on one background thread; a missing or unsupported file simply
  * stays silent. Nothing here runs on the Swing thread, and no cue ever has two copies playing.
  *
- * Volume is shaped by a small mixer tick on the same thread (every 20 ms): the music fades in,
- * settles to an ambience level, ducks under the collision sound, and effects fade out at the end
- * of their window. The audio files themselves are never modified: offsets are playback positions.
+ * Nothing is ever cut off. Effects are trimmed to a short piece with soft ends when they are
+ * loaded, the end of the music is blended into its loop point, and a small mixer tick (every
+ * 20 ms) moves every volume in steps. All of this happens in memory; the files stay as they are.
  */
 final class SoundBoard {
-    /** file, playback start (s), playback length (s, 0 = to the end). */
+    /** file, start (s), length (s, 0 = to the end), loudness factor. Order is priority: a later effect may take over. */
     enum Cue {
-        MUSIC("intro_theme.wav", 3.0f, 0f),        // skip the near-silent first 3 s of the track
-        MOVE("move.wav", 0.7f, 1.2f),              // the whoosh swells slowly; start where it is audible
-        COLLISION("collision.wav", 1.5f, 1.6f),    // likewise, so the hit is heard when it is seen
-        VICTORY("victory.wav", 0f, 0f),
-        CLICK("button_click.wav", 0f, 0f);
+        MUSIC("intro_theme.wav", 3f, 0f, 1f),          // skip the near-silent first 3 s of the track
+        CLICK("button_click.wav", 0f, 0f, 1f),
+        MOVE("move.wav", 1.5f, 0.35f, 3f),             // one short swish out of a 5 s recording
+        COLLISION("collision.wav", 1.9f, 0.9f, 2f),    // start where the hit is loud
+        VICTORY("victory.wav", 0f, 0f, 1f);
 
         final String file;
         final float startSec;
         final float lengthSec;
-        Cue(String file, float startSec, float lengthSec) {
+        final float loudness;
+        Cue(String file, float startSec, float lengthSec, float loudness) {
             this.file = file;
             this.startSec = startSec;
             this.lengthSec = lengthSec;
+            this.loudness = loudness;
         }
     }
 
-    /** The music file ends with a fade-out; looping stops this many seconds early to skip it. */
+    /** The music file ends with a fade-out; the loop leaves this many seconds of it unused. */
     private static final float LOOP_SKIP_TAIL_SECONDS = 2f;
+    /** Length of the blend from the end of the music back into its beginning. */
+    private static final float LOOP_BLEND_SECONDS = 3f;
+    /** Where every repeat starts: after the quiet opening, so the music never sinks mid-voyage. */
+    private static final float LOOP_FROM_SECONDS = 9f;
     private static final int TICK_MS = 20;
     /** Music level during gameplay, relative to the file's own level. */
     static final float AMBIENT_DB = -8f;
-    /** Extra reduction of the music while the collision sound plays. */
-    static final float DUCK_DB = -12f;
     private static final float SILENT_DB = -40f;
     private static final int FADE_IN_MS = 400;        // music start, so it never begins abruptly
     private static final int SETTLE_MS = 3000;        // after START VOYAGE: full level down to ambience
-    private static final int DUCK_ATTACK_MS = 60;
-    private static final int DUCK_RELEASE_MS = 500;
-    private static final int SFX_FADE_MS = 350;
+    private static final int MUSIC_OUT_MS = 400;      // music end or restart
+    private static final int SFX_OUT_MS = 80;         // an effect that gives way to a more important one
 
     private final Map<Cue, Clip> clips = new EnumMap<>(Cue.class);
     private final List<Runnable> listeners = new ArrayList<>();
@@ -72,13 +77,11 @@ final class SoundBoard {
     private volatile boolean musicWanted;   // true while a voyage is in progress
 
     // Mixer state. Only touched on the worker thread.
-    private float musicDb = SILENT_DB;      // base music level (before ducking)
-    private float duckDb;                   // 0 or down to DUCK_DB
+    private float musicDb = SILENT_DB;      // current music level
     private boolean rising;                 // fading in to leadInDb; afterwards settling to ambience
+    private boolean ending;                 // fading out; then stop, or start again if still wanted
     private float leadInDb;                 // 0 dB after START VOYAGE, ambience after Restart
-    private long duckUntil;
-    private Clip sfx;                       // effect currently inside its playback window
-    private long sfxEnd;
+    private final Map<Cue, Float> leaving = new EnumMap<>(Cue.class);   // effects fading out, in dB
 
     SoundBoard(Path folder) {
         worker = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -105,8 +108,10 @@ final class SoundBoard {
                 continue;
             }
             try (AudioInputStream in = AudioSystem.getAudioInputStream(f)) {
+                AudioFormat format = in.getFormat();
+                byte[] pcm = shape(cue, in.readAllBytes(), format);
                 Clip clip = AudioSystem.getClip();
-                clip.open(in);
+                clip.open(format, pcm, 0, pcm.length);
                 clips.put(cue, clip);
                 found.add(cue.file);
             } catch (Exception | LinkageError unsupported) {
@@ -114,6 +119,49 @@ final class SoundBoard {
             }
         }
         System.out.println("Audio loaded: " + found + (missing.isEmpty() ? "" : "  skipped: " + missing));
+    }
+
+    /** The part of a recording the game uses, with soft ends. Only 16-bit little-endian is touched. */
+    static byte[] shape(Cue cue, byte[] pcm, AudioFormat format) {
+        if (format.getSampleSizeInBits() != 16 || format.isBigEndian()) return pcm;
+        int frame = format.getFrameSize();
+        float rate = format.getFrameRate();
+        if (cue == Cue.MUSIC) return blendLoop(pcm, frame, rate);
+        int from = (int) (cue.startSec * rate) * frame, length = (int) (cue.lengthSec * rate) * frame;
+        if (length == 0 || from + length > pcm.length) return pcm;
+        byte[] piece = Arrays.copyOfRange(pcm, from, from + length);
+        int samples = length / 2, attack = samples / 12;
+        for (int i = 0; i < samples; i++) {
+            double fall = 1 - i / (double) samples;   // loud at once, then dying away like a splash
+            put(piece, i, sample(piece, i) * cue.loudness * Math.min(1.0, i / (double) attack) * fall);
+        }
+        return piece;
+    }
+
+    /**
+     * Makes the end of the music flow into its own loop point: the last seconds fade out while the
+     * seconds just before the loop point fade in, so the jump back lands on the very next sample.
+     */
+    private static byte[] blendLoop(byte[] pcm, int frame, float rate) {
+        int blend = (int) (LOOP_BLEND_SECONDS * rate) * frame / 2;
+        int lead = (int) ((LOOP_FROM_SECONDS - LOOP_BLEND_SECONDS) * rate) * frame / 2;
+        int end = pcm.length / 2 - (int) (LOOP_SKIP_TAIL_SECONDS * rate) * frame / 2;
+        if (end < lead + 2 * blend) return pcm;   // too short to blend
+        byte[] music = Arrays.copyOf(pcm, end * 2);
+        for (int i = 0; i < blend; i++) {
+            double t = i / (double) blend * Math.PI / 2;
+            put(music, end - blend + i,
+                    sample(pcm, end - blend + i) * Math.cos(t) + sample(pcm, lead + i) * Math.sin(t));
+        }
+        return music;
+    }
+
+    private static int sample(byte[] pcm, int i) { return pcm[2 * i + 1] << 8 | pcm[2 * i] & 0xff; }
+
+    private static void put(byte[] pcm, int i, double value) {
+        int v = (int) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(value)));
+        pcm[2 * i] = (byte) v;
+        pcm[2 * i + 1] = (byte) (v >> 8);
     }
 
     boolean muted() { return muted; }
@@ -125,7 +173,8 @@ final class SoundBoard {
         worker.execute(() -> {
             if (nowMuted) {
                 clips.values().forEach(Clip::stop);
-                sfx = null;
+                leaving.clear();
+                ending = false;
             } else if (musicWanted) {
                 Clip music = clips.get(Cue.MUSIC);
                 if (music != null && !music.isRunning()) {
@@ -133,7 +182,7 @@ final class SoundBoard {
                     rising = true;
                     leadInDb = AMBIENT_DB;
                     setGain(music, SILENT_DB);
-                    loop(music, false);
+                    loop(music);
                 }
             }
         });
@@ -144,25 +193,26 @@ final class SoundBoard {
     void onChange(Runnable listener) { listeners.add(listener); }
 
     /**
-     * Play a one-shot effect. A new effect cuts off the previous one, so effects never overlap.
-     * The collision effect ducks the background music while it plays; the music keeps its place.
+     * Play a one-shot effect, never two at once and never cut off. While one is playing, a less
+     * important one (or the same one again) is skipped; a more important one takes over softly.
+     * The music keeps its level: effects are heard because they are louder (see Cue.loudness).
      */
     void play(Cue cue) {
         if (muted || cue == Cue.MUSIC) return;
         worker.execute(() -> {
             Clip clip = clips.get(cue);
             if (clip == null || muted) return;
-            for (Cue other : new Cue[] {Cue.MOVE, Cue.COLLISION, Cue.VICTORY}) {
-                Clip c = clips.get(other);
-                if (c != null) c.stop();
+            for (Map.Entry<Cue, Clip> other : clips.entrySet()) {
+                if (other.getKey() == Cue.MUSIC || leaving.containsKey(other.getKey())
+                        || !other.getValue().isRunning()) continue;
+                if (other.getKey().compareTo(cue) >= 0) return;
+                leaving.put(other.getKey(), 0f);
             }
+            leaving.remove(cue);
+            clip.stop();
             setGain(clip, 0f);
-            clip.setFramePosition(frameAt(clip, cue.startSec));
+            clip.setFramePosition(0);
             clip.start();
-            long now = System.currentTimeMillis();
-            sfx = cue.lengthSec > 0 ? clip : null;
-            sfxEnd = now + (long) (cue.lengthSec * 1000);
-            if (cue == Cue.COLLISION) duckUntil = sfxEnd;
         });
     }
 
@@ -177,37 +227,33 @@ final class SoundBoard {
         worker.execute(() -> {
             Clip music = clips.get(Cue.MUSIC);
             if (music == null) return;
-            music.stop();
-            musicDb = SILENT_DB;
-            duckDb = 0f;
-            duckUntil = 0;
-            rising = true;
             leadInDb = fromTitle ? 0f : AMBIENT_DB;
-            setGain(music, SILENT_DB);
-            if (!muted) loop(music, true);
+            ending = music.isRunning();   // still playing: fade out first, then start over
+            if (!ending) begin(music);
         });
     }
 
-    /** Voyage completed: the background music stops until the next voyage starts. */
+    private void begin(Clip music) {
+        musicDb = SILENT_DB;
+        rising = true;
+        setGain(music, SILENT_DB);
+        music.setFramePosition(frameAt(music, Cue.MUSIC.startSec));
+        if (!muted) loop(music);
+    }
+
+    /** Voyage completed: the background music fades out until the next voyage starts. */
     void stopMusic() {
         musicWanted = false;
         worker.execute(() -> {
             Clip music = clips.get(Cue.MUSIC);
-            if (music != null) music.stop();
+            ending = music != null && music.isRunning();
         });
     }
 
-    /** Loop the same Clip forever (never a second copy), from 3 s in, skipping the faded tail. */
-    private static void loop(Clip music, boolean fromStart) {
-        int first = frameAt(music, Cue.MUSIC.startSec);
-        int tail = (int) (music.getFormat().getFrameRate() * LOOP_SKIP_TAIL_SECONDS);
-        int end = music.getFrameLength() - 1 - tail;
-        try {
-            music.setLoopPoints(first, end > first ? end : -1);
-        } catch (IllegalArgumentException tooShort) {
-            music.setLoopPoints(0, -1);   // loop the whole file instead
-        }
-        if (fromStart) music.setFramePosition(first);
+    /** Loop the same Clip forever (never a second copy). blendLoop made the jump back seamless. */
+    private static void loop(Clip music) {
+        int first = frameAt(music, LOOP_FROM_SECONDS);
+        music.setLoopPoints(first, -1);
         music.loop(Clip.LOOP_CONTINUOUSLY);
     }
 
@@ -219,28 +265,30 @@ final class SoundBoard {
     /** Mixer tick: move every level a small step toward its target, so no change is abrupt. */
     private void tick() {
         try {
-            long now = System.currentTimeMillis();
             Clip music = clips.get(Cue.MUSIC);
-            if (music != null && musicWanted && !muted) {
-                if (rising) {   // fade in, then settle: phases, so a slow line start cannot skip one
+            if (music != null && (musicWanted || ending) && !muted) {
+                if (ending) {
+                    musicDb = approach(musicDb, SILENT_DB, -SILENT_DB / MUSIC_OUT_MS * TICK_MS);
+                    if (musicDb == SILENT_DB) {
+                        ending = false;
+                        music.stop();
+                        if (musicWanted) begin(music);
+                    }
+                } else if (rising) {   // fade in, then settle: phases, so a slow line start cannot skip one
                     musicDb = approach(musicDb, leadInDb, -SILENT_DB / FADE_IN_MS * TICK_MS);
                     rising = musicDb != leadInDb;
                 } else {
                     musicDb = approach(musicDb, AMBIENT_DB, -AMBIENT_DB / SETTLE_MS * TICK_MS);
                 }
-                float duckTarget = now < duckUntil ? DUCK_DB : 0f;
-                float duckRate = (duckTarget < duckDb ? -DUCK_DB / DUCK_ATTACK_MS : -DUCK_DB / DUCK_RELEASE_MS) * TICK_MS;
-                duckDb = approach(duckDb, duckTarget, duckRate);
-                setGain(music, musicDb + duckDb);
+                setGain(music, musicDb);
             }
-            if (sfx != null) {
-                long left = sfxEnd - now;
-                if (left <= 0) {
-                    sfx.stop();
-                    setGain(sfx, 0f);
-                    sfx = null;
-                } else if (left < SFX_FADE_MS) {
-                    setGain(sfx, (float) (20 * Math.log10(left / (double) SFX_FADE_MS)));
+            for (Cue cue : List.copyOf(leaving.keySet())) {
+                float db = approach(leaving.get(cue), SILENT_DB, -SILENT_DB / SFX_OUT_MS * TICK_MS);
+                setGain(clips.get(cue), db);
+                leaving.put(cue, db);
+                if (db == SILENT_DB) {
+                    clips.get(cue).stop();
+                    leaving.remove(cue);
                 }
             }
         } catch (RuntimeException keepTicking) {

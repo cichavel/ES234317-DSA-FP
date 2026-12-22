@@ -42,6 +42,11 @@ final class TitleScreen extends JPanel {
     /** Make START VOYAGE the window's default button, so Enter also begins the game. */
     @Override public void addNotify() {
         super.addNotify();
+        ready();
+    }
+
+    /** Called whenever the title comes back on screen, so Enter works on it again. */
+    void ready() {
         if (getRootPane() != null) getRootPane().setDefaultButton(start);
     }
 

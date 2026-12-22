@@ -12,7 +12,7 @@ package maze;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.image.BufferedImage;
-import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 import javax.swing.JPanel;
 import javax.swing.Timer;
 
@@ -23,24 +23,31 @@ import javax.swing.Timer;
 final class VictoryOverlay extends JPanel {
     private static final int CARD_W = 500;
     private static final int CARD_H = 330;
-    private final OdysseyArt.Button again = new OdysseyArt.Button("SAIL AGAIN", 16f);
+    private final OdysseyArt.Button again;
     private static final int FADE_MS = 380;
-    private final IntSupplier moves;
-    private final Dimension boardSize;
+    private final Chapter chapter;
+    private final String heading;
+    private final Supplier<String> summary;
     private final Timer fade = new Timer(16, null);
     private long shownAt;
 
-    VictoryOverlay(IntSupplier moves, Runnable restart, Dimension boardSize) {
+    VictoryOverlay(Chapter chapter, String heading, String button, Supplier<String> summary,
+                   Runnable onward) {
         super(null);
-        this.moves = moves;
-        this.boardSize = boardSize;
+        this.chapter = chapter;
+        this.heading = heading;
+        this.summary = summary;
+        again = new OdysseyArt.Button(button, 16f);
         fade.addActionListener(e -> { if (opacity() >= 1f) fade.stop(); repaint(); });
         setOpaque(false);
         setVisible(false);
         addMouseListener(new MouseAdapter() { });   // swallow clicks so the board below stays inert
-        again.addActionListener(e -> restart.run());
+        again.addActionListener(e -> onward.run());
         add(again);
     }
+
+    /** Same as pressing the card's button (used by the Enter key). */
+    void proceed() { again.doClick(0); }
 
     void reveal() {
         shownAt = System.currentTimeMillis();
@@ -70,16 +77,14 @@ final class VictoryOverlay extends JPanel {
     @Override protected void paintComponent(Graphics g0) {
         Graphics2D g = OdysseyArt.smooth(g0);
         int w = getWidth(), h = getHeight();
-        int bw = boardSize.width - 8, bh = boardSize.height - 8;   // dim the board only, inside its frame
-        g.setColor(OdysseyArt.alpha(OdysseyArt.DEEP, 175));
-        g.fillRoundRect((w - bw) / 2, (h - bh) / 2, bw, bh, 14, 14);
+        OdysseyArt.dim(g, w, h);
         int x = (w - CARD_W) / 2, y = (h - CARD_H) / 2;
         OdysseyArt.frame(g, x, y, CARD_W, CARD_H, 22);
 
         // Ithaca island sprite (transparent): no photo frame. Its land spans about 15%-85% of the
         // canvas height, so this places it between the card's top edge and the heading.
         int side = 160;
-        BufferedImage home = OdysseyArt.scaled("locations/ithaca_finish.png", side, side);
+        BufferedImage home = OdysseyArt.tinted(chapter.to().art(), side, chapter.to().tint());
         if (home != null) {
             g.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(w / 2f, y + 82), 110f, new float[] {0f, 1f},
                     new Color[] {OdysseyArt.alpha(OdysseyArt.GOLD, 70), OdysseyArt.alpha(OdysseyArt.GOLD, 0)}));
@@ -87,16 +92,15 @@ final class VictoryOverlay extends JPanel {
             g.drawImage(home, (w - side) / 2, y, null);
         }
         g.setFont(OdysseyArt.display(Font.BOLD, 25f, 0.04f));
-        OdysseyArt.title(g, "WELCOME HOME, ODYSSEUS!", w / 2, y + 160);
+        OdysseyArt.title(g, heading, w / 2, y + 160);
         OdysseyArt.ornament(g, w / 2, y + 176, 120);
         g.setFont(OdysseyArt.text(Font.ITALIC, 15f, 0f));
         g.setColor(OdysseyArt.IVORY);
-        OdysseyArt.centered(g, "After all the storms, the monsters, and the endless seas,", w / 2, y + 204);
-        OdysseyArt.centered(g, "you have finally returned home.", w / 2, y + 224);
+        OdysseyArt.centered(g, chapter.arrival().get(0), w / 2, y + 204);
+        OdysseyArt.centered(g, chapter.arrival().get(1), w / 2, y + 224);
         g.setFont(OdysseyArt.text(Font.BOLD, 13f, 0.16f));
         g.setColor(OdysseyArt.GOLD);
-        int n = moves.getAsInt();
-        OdysseyArt.centered(g, "VOYAGE COMPLETED IN " + n + (n == 1 ? " MOVE" : " MOVES"), w / 2, y + 252);
+        OdysseyArt.centered(g, summary.get(), w / 2, y + 252);
         g.dispose();
     }
 }
