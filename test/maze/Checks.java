@@ -31,7 +31,7 @@ public final class Checks {
         require(!g.move(0, 1) && g.moves() == 0, "B: wall leaves state unchanged");
         require(g.move(1, 0) && g.moves() == 1, "B: legal move");
 
-        // ===== Tes minggu 1 (najwalina) =====
+        // ===== Tes minggu 1 (Najwalina) =====
         require(m.neighbours(new Cell(0, 1)).isEmpty(), "A: tembok tidak punya tetangga");
         require(m.neighbours(new Cell(5, 5)).isEmpty(), "A: di luar peta tidak punya tetangga");
         require(m.neighbours(new Cell(1, 1)).equals(List.of(new Cell(1, 0), new Cell(1, 2))), "A: lorong");
@@ -76,5 +76,32 @@ public final class Checks {
         require(new GameState(MazeApp.DEMO, bfs).shortestFromStart() == 11, "Fitur: DEMO terpendek 11 langkah");
         require(new GameState(blocked, bfs).shortestFromStart() == -1, "Fitur: tanpa jalan = -1");
         System.out.println("Tes minggu 3 (fitur) lolos.");
+
+        // ===== Tes final (Vero): hint dan arah =====
+        GameState h = new GameState(m, bfs);
+        require(h.route().get(1).equals(new Cell(1, 0)), "Hint: dari (0,0) ke bawah");
+        h.route();
+        h.route();
+        require(h.player().equals(m.start()) && h.moves() == 0, "Hint: posisi dan langkah tidak berubah");
+        h.move(1, 0);
+        h.move(0, 1);
+        require(h.route().get(1).equals(new Cell(1, 2)), "Hint: dari (1,1) ke kanan");
+        require(new Cell(1, 0).directionTo(new Cell(0, 0)).equals("Up"), "Fitur: arah Up");
+        require(new Cell(1, 1).directionTo(new Cell(1, 0)).equals("Left"), "Fitur: arah Left");
+        for (int i = 1; i < route.size(); i++) {
+            require(m.neighbours(route.get(i - 1)).contains(route.get(i)), "Rute: setiap langkah sah");
+        }
+        System.out.println("Tes final (hint dan arah) lolos.");
+
+        // ===== Tes final (Cicha): tie-break =====
+        Cell first = loopRoute.get(1);
+        require(loopMaze.neighbours(loopMaze.start()).size() == 2, "Tie-break: ada 2 pilihan dari start");
+        require(first.equals(new Cell(1, 0)), "Tie-break: Down dicek sebelum Right");
+        require(bfs.path(loopMaze, new Cell(0, 1), loopMaze.exit()).size() == 2, "Tie-break: lewat kanan juga 2 langkah");
+        GameState d = new GameState(m, bfs);
+        d.move(1, 0);
+        d.move(0, 1);
+        require(!d.move(-1, 1) && d.moves() == 2, "Gerak: diagonal ke kotak kosong ditolak");
+        System.out.println("Tes final (tie-break) lolos.");
     }
 }
