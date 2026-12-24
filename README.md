@@ -1,26 +1,24 @@
-# Maze Escape · ES234317
-Three-week Swing game for teams of two or three. Open docs/Maze_Escape_Guide.pdf for the assignment. Page 2 shows the UML. The editable diagram is embedded in the standalone LaTeX file.
+# Maze Escape: Odyssey, The Journey Home
+Final project ES234317 Algorithm and Data Structures, Group #7.
+- 5026251027 - Veronica Ega Putri Habibie
+- 5026251043 - Tantrana Cinta Veliansyah
+- 5026251107 - Najwalina Azzahra
 
-## Build and run
-From this directory, using a JDK 17+ on a graphical desktop:
-
+## Build, run, and test
+Requires JDK 17 or newer. Run from this directory:
     javac --release 17 -d out "@sources.txt"
-    java -cp out maze.Checks
     java -cp out maze.MazeApp
-
-In an IDE, mark src and test as source and test roots and run maze.MazeApp. Append new Java file paths to sources.txt.
-
-## Student tasks
-A. Maze.neighbours — define legal edges.  
-B. GameState.move — apply legal moves and count steps.  
-C. BfsFinder.path — discover cells and reconstruct a shortest path.  
-D. Design and playtest one small improvement.
-
-The starter renders a board and handles input. Movement and hints await the student implementations. After each change, recompile and run:
-
     java -cp out maze.Checks milestones
+    java -cp out maze.ChapterChecks
 
-This intentionally stops at the first unfinished contract. Extend the checks with the guide's cases.
+## How to play
+Sail from S to E with the arrow keys or the buttons. Rocks and monsters block the way.
+Hint shows the shortest route from the current position. Each chapter has a limited number of hints.
+In chapters II and III, arrive before the beast or the storm catches the ship.
 
-## Instructor distribution
-Upload the contents of the extracted maze-escape directory to a GitHub repository root. The handout compiles with pdfLaTeX.
+## Code
+- Maze.neighbours: legal moves (graph edges)
+- GameState.move: player position, move count, victory
+- BfsFinder.path: shortest path with breadth-first search
+- Hunter: the beast, which uses the same BfsFinder to reach the ship
+- Chapter and Voyage: the three maps and their order
