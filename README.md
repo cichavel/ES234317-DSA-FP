@@ -1,11 +1,12 @@
 # Maze Escape: Odyssey, The Journey Home
-Final project ES234317 Algorithm and Data Structures, Group #7.
+Final project ES234317 Algorithm and Data Structures, Group #6 - Warga Keren Bissmillah Cumlaude.
 - 5026251027 - Veronica Ega Putri Habibie
 - 5026251043 - Tantrana Cinta Veliansyah
 - 5026251107 - Najwalina Azzahra
 
 ## Build, run, and test
 Requires JDK 17 or newer. Run from this directory:
+
     javac --release 17 -d out "@sources.txt"
     java -cp out maze.MazeApp
     java -cp out maze.Checks milestones
